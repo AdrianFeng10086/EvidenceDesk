@@ -26,11 +26,20 @@ def vision_model() -> str:
 
 
 def default_params() -> Dict[str, Any]:
-    """生成参数默认值"""
-    return {
+    """生成参数默认值（DeepSeek 默认关闭思考模式以降低时延与 token 消耗）。"""
+    params: Dict[str, Any] = {
         "temperature": float(os.getenv("LLM_TEMPERATURE", "0.1")),
         "max_tokens": int(os.getenv("LLM_MAX_TOKENS", "4096")),
     }
+    thinking_mode = os.getenv("LLM_THINKING", "disabled").strip().lower()
+    provider = os.getenv("LLM_PROVIDER", "deepseek").strip().lower()
+    base_url = os.getenv("LLM_BASE_URL", DEFAULT_BASE_URL).lower()
+    if (provider == "deepseek" or "deepseek" in base_url) and thinking_mode in {
+        "disabled",
+        "enabled",
+    }:
+        params["extra_body"] = {"thinking": {"type": thinking_mode}}
+    return params
 
 
 def _client_kwargs(vision: bool) -> Dict[str, Any]:

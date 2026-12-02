@@ -424,9 +424,23 @@ class Claim(Base):
         String(24), default="pending", nullable=False
     )
     support_status: Mapped[str] = mapped_column(
-        String(24), default="supported", nullable=False
+        String(32), default="needs_human_review", nullable=False
     )
     support_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # Day 7: 陈述性质（direct=原文直接陈述 / inferred=模型推断）、逐条引用校验明细、忽略的例外条件、人工纠正记录
+    statement_type: Mapped[str] = mapped_column(
+        String(24), default="inferred", nullable=False
+    )
+    citation_checks: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    omitted_conditions: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    human_override_status: Mapped[Optional[str]] = mapped_column(
+        String(32), nullable=True
+    )
+    human_override_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    human_override_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    human_override_at: Mapped[Optional[datetime]] = mapped_column(
+        DateTime, nullable=True
+    )
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     run: Mapped["Run"] = relationship(back_populates="claims")

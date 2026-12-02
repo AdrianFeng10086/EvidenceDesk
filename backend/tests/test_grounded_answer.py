@@ -151,6 +151,7 @@ def test_retrieval_before_generation_cross_workspace_and_multi_evidence(
 
     fake_client = SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions()))
     monkeypatch.setattr(grounded_answer, "get_async_llm_client", lambda: fake_client)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
 
     resp = client.post(
         "/api/chat/stream",
@@ -254,6 +255,7 @@ def test_subspan_sentence_and_quote_verification(client, monkeypatch):
         "get_async_llm_client",
         lambda: SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions())),
     )
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
 
     resp = client.post(
         "/api/chat/stream",
@@ -315,6 +317,7 @@ def test_nonexistent_id_does_not_create_valid_link(client, monkeypatch):
         "get_async_llm_client",
         lambda: SimpleNamespace(chat=SimpleNamespace(completions=FakeCompletions())),
     )
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
 
     resp = client.post(
         "/api/chat/stream",

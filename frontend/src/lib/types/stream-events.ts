@@ -72,15 +72,43 @@ export interface SearchEvidenceResult {
   page_anchors?: PageAnchor[];
 }
 
+export type SupportStatus =
+  | 'supported'
+  | 'partially_supported'
+  | 'unsupported'
+  | 'needs_human_review';
+
+export type StatementType = 'direct' | 'inferred';
+
+export interface CitationCheckItem {
+  ref_id: string;
+  resolved_span_id?: string | null;
+  valid: boolean;
+  reason_code: string;
+  detail: string;
+  document_version_id?: string | null;
+  document_name?: string | null;
+  workspace_name?: string | null;
+  page?: number | null;
+}
+
 export interface ClaimReady {
   id: string;
   text: string;
   evidence_span_ids: string[];
   invalid_evidence_ids?: string[];
+  citation_checks?: CitationCheckItem[];
   confidence?: string | null;
   validation_status: 'pending' | 'validated' | 'invalid';
-  support_status?: 'supported' | 'insufficient' | 'unsupported';
+  support_status?: SupportStatus;
+  effective_support_status?: SupportStatus;
   support_reason?: string | null;
+  statement_type?: StatementType;
+  omitted_conditions?: string[];
+  human_override_status?: SupportStatus | null;
+  human_override_reason?: string | null;
+  human_override_by?: string | null;
+  human_override_at?: string | null;
   source_count?: number;
   is_sample?: boolean;
 }

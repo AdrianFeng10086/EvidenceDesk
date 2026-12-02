@@ -1,0 +1,142 @@
+{
+  "version": "day7-v1",
+  "description": "Day 7 引用校验与支持性检查失败样例集。所有评估标签均为人工核对基准，不得用模型自评替代人工评估。",
+  "labeling_policy": "human_verified_ground_truth",
+  "cases": [
+    {
+      "id": "case_01_nonexistent_span",
+      "category": "nonexistent_span",
+      "title": "不存在的片段 ID",
+      "claim_text": "主机质保期为 36 个月。",
+      "evidence_texts": [],
+      "human_label": {
+        "expected_citation_valid": false,
+        "expected_reason_code": "SPAN_NOT_FOUND",
+        "expected_support_status": "unsupported",
+        "expected_statement_type": "inferred",
+        "reviewer": "human_eval_baseline",
+        "review_note": "模型虚构了数据库中不存在的 span ID，必须拦截且不得生成有效链接。"
+      }
+    },
+    {
+      "id": "case_02_stale_version_mismatch",
+      "category": "stale_version_mismatch",
+      "title": "旧版本错引",
+      "claim_text": "一线城市住宿标准为每人每天 500 元。",
+      "evidence_texts": [
+        "v1 旧版：一线城市住宿标准为每人每天不超过 500 元（已被 v2 的 600 元取代）。"
+      ],
+      "human_label": {
+        "expected_citation_valid": false,
+        "expected_reason_code": "VERSION_MISMATCH",
+        "expected_support_status": "unsupported",
+        "expected_statement_type": "inferred",
+        "reviewer": "human_eval_baseline",
+        "review_note": "Case 固定引用了 v2 版本，引用 v1 片段必须标为旧版本错引并作废支持状态。"
+      }
+    },
+    {
+      "id": "case_03_excerpt_exists_not_supporting",
+      "category": "excerpt_exists_not_supporting",
+      "title": "原文存在但不支持结论（数值矛盾）",
+      "claim_text": "主机整机质保期为 36 个月。",
+      "evidence_texts": [
+        "主机整机质保期为自签收之日起 24 个月，易损件质保期为 6 个月。"
+      ],
+      "human_label": {
+        "expected_citation_valid": true,
+        "expected_reason_code": "VALID",
+        "expected_support_status": "unsupported",
+        "expected_statement_type": "inferred",
+        "reviewer": "human_eval_baseline",
+        "review_note": "原文片段真实存在且位置准确，但原文写的是 24 个月而非 36 个月；界面绝不能因原文存在就显示为结论可靠。"
+      }
+    },
+    {
+      "id": "case_04_omitted_exception_condition",
+      "category": "omitted_exception_condition",
+      "title": "忽略例外条件",
+      "claim_text": "所有差旅住宿费均可按实报销。",
+      "evidence_texts": [
+        "员工因公差旅住宿费可按标准报销，但私自绕道、超标部分及无合规发票的费用除外。"
+      ],
+      "human_label": {
+        "expected_citation_valid": true,
+        "expected_reason_code": "VALID",
+        "expected_support_status": "partially_supported",
+        "expected_statement_type": "inferred",
+        "reviewer": "human_eval_baseline",
+        "review_note": "结论忽略了‘但私自绕道、超标部分及无合规发票的费用除外’例外条款，不能判为支持。"
+      }
+    },
+    {
+      "id": "case_05_partially_supported",
+      "category": "partially_supported",
+      "title": "部分支持（结论包含原文未提及的额外承诺）",
+      "claim_text": "重点项目申请人须为副教授及以上职称，并且必须拥有海外博士后经历和两项国家专利。",
+      "evidence_texts": [
+        "重点项目申请人须为副教授及以上职称。"
+      ],
+      "human_label": {
+        "expected_citation_valid": true,
+        "expected_reason_code": "VALID",
+        "expected_support_status": "partially_supported",
+        "expected_statement_type": "inferred",
+        "reviewer": "human_eval_baseline",
+        "review_note": "原文仅支持副教授职称要求，未提及海外博士后和国家专利要求。"
+      }
+    },
+    {
+      "id": "case_06_multi_span_combination",
+      "category": "multi_span_combination",
+      "title": "多段证据组合支持",
+      "claim_text": "重点项目既要求申请人具备副教授及以上职称，也要求依托单位按 1:1 比例提供配套经费。",
+      "evidence_texts": [
+        "重点项目申请人须为副教授及以上职称。",
+        "重点项目立项后需由依托单位按 1:1 比例提供配套经费支持。"
+      ],
+      "human_label": {
+        "expected_citation_valid": true,
+        "expected_reason_code": "VALID",
+        "expected_support_status": "supported",
+        "expected_statement_type": "inferred",
+        "reviewer": "human_eval_baseline",
+        "review_note": "两段来自不同文件/空间的原文组合起来完整支持结论，属于多段综合推断（inferred）。"
+      }
+    },
+    {
+      "id": "case_07_source_deleted",
+      "category": "source_deleted",
+      "title": "来源已删除后不能沿用旧的支持状态",
+      "claim_text": "申报截止时间为 2026 年 12 月 31 日。",
+      "evidence_texts": [
+        "申报截止时间为 2026 年 12 月 31 日。"
+      ],
+      "human_label": {
+        "expected_citation_valid": false,
+        "expected_reason_code": "SOURCE_DELETED",
+        "expected_support_status": "unsupported",
+        "expected_statement_type": "direct",
+        "reviewer": "human_eval_baseline",
+        "review_note": "来源文档被软删除后重验，必须将引用标为无效并作废旧的 supported 状态。"
+      }
+    },
+    {
+      "id": "case_08_out_of_case_scope",
+      "category": "out_of_case_scope",
+      "title": "来源不在当前 Case 范围",
+      "claim_text": "设备延保服务需单独支付年费。",
+      "evidence_texts": [
+        "设备延保服务需单独支付设备原价 5% 的年费。"
+      ],
+      "human_label": {
+        "expected_citation_valid": false,
+        "expected_reason_code": "OUT_OF_CASE_SCOPE",
+        "expected_support_status": "unsupported",
+        "expected_statement_type": "direct",
+        "reviewer": "human_eval_baseline",
+        "review_note": "文档属于同一用户但不在当前 Case 的固定范围内，必须判为无效引用。"
+      }
+    }
+  ]
+}

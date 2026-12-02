@@ -188,9 +188,13 @@ async def _stream_chat(
                         "text": raw_claim.text,
                         "evidence_span_ids": [],
                         "invalid_evidence_ids": [],
+                        "citation_checks": [],
                         "confidence": raw_claim.confidence,
                         "validation_status": "pending",
-                        "support_status": "insufficient",
+                        "support_status": "needs_human_review",
+                        "effective_support_status": "needs_human_review",
+                        "statement_type": raw_claim.statement_type,
+                        "omitted_conditions": [],
                         "source_count": 0,
                         "is_sample": False,
                     },
@@ -198,12 +202,13 @@ async def _stream_chat(
                 },
             )
 
-        # 5. 程序校验所有证据 ID 与原文子串；通过后才建立 EvidenceSpan 并持久化 Claim
+        # 5. 程序校验版本/片段 ID/摘录/位置/删除/范围，再做独立支持性检查并持久化 Claim
         with SessionLocal() as db:
-            verified = verify_and_persist_claims(
+            verified = await verify_and_persist_claims(
                 db,
                 run_id=effective_run_id,
                 case_id=case.id,
+                principal_id=principal.id,
                 query=last_user_message,
                 raw_output=raw_output,
                 retrieval=retrieval,

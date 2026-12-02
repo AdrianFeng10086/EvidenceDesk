@@ -25,14 +25,21 @@ from db.models import (
 )
 from schemas.answer import (
     AnswerWithEvidenceOutput,
+    CitationCheckItem,
     ClaimSchema,
     VerifiedClaimOut,
     answer_with_evidence_tool,
 )
 from services.access import Principal, require_case_access, require_workspace_access
 from services.chunking import overlapping_bboxes
+from services.citation_validator import (
+    load_case_scope_sets,
+    serialize_claim,
+    validate_span_citation,
+)
 from services.llm import default_params, get_async_llm_client, llm_model
 from services.retrieval import EMPTY_NO_MATCH, retrieve_evidence
+from services.support_checker import check_claim_support
 
 _SENTENCE_SPLIT_RE = re.compile(r"[^。！？；;\n]+[。！？；;\n]*")
 _QUERY_NOISE_RE = re.compile(r"(请问|一下|有哪些|是什么|怎么|如何|是否|可以吗|吗|呢|？|\?)")
@@ -399,7 +406,9 @@ async def generate_grounded_answer(
         *[{"role": m["role"], "content": m["content"]} for m in messages],
         {
             "role": "assistant",
-            "content": None,
+            "content": "",
+            # 思考模式（DeepSeek/Kimi 等）要求带 tool_calls 的 assistant 消息必须回传 reasoning_content
+            "reasoning_content": "先按当前 Case 范围调用 retrieve_evidence 检索真实证据片段，再依据检索结果调用 answer_with_evidence 输出结构化结论。",
             "tool_calls": [
                 {
                     "id": tool_call_id,
@@ -545,21 +554,24 @@ def _span_payload(
     }
 
 
-def verify_and_persist_claims(
+async def verify_and_persist_claims(
     db: Session,
     *,
     run_id: Optional[str],
     case_id: str,
+    principal_id: str,
     query: str,
     raw_output: AnswerWithEvidenceOutput,
     retrieval: Dict[str, Any],
     claim_ids: Optional[Sequence[str]] = None,
+    use_llm_support_check: bool = True,
 ) -> Dict[str, Any]:
-    """校验模型返回的每条 Claim 与证据 ID/原文子串，通过后写入 EvidenceSpan 与 Claim。"""
+    """Day 6 + Day 7：程序校验版本/片段 ID/摘录/位置/删除/范围，再做独立支持性检查并持久化。"""
     retrieved_by_id: Dict[str, Dict[str, Any]] = {
         item["id"]: item for item in retrieval.get("results", [])
     }
     sentence_map: Dict[str, SentenceCandidate] = retrieval.get("sentence_map", {})
+    allowed_version_ids, allowed_doc_ids = load_case_scope_sets(db, case_id)
 
     # 确保存在可关联的 Run 记录
     run = db.get(Run, run_id) if run_id else None
@@ -580,20 +592,6 @@ def verify_and_persist_claims(
     verified_claims: List[VerifiedClaimOut] = []
     verified_spans_by_id: Dict[str, Dict[str, Any]] = {}
 
-    def _load_active_span(span_id: str) -> Optional[Tuple[EvidenceSpan, DocumentVersion, Document, Workspace]]:
-        row = db.execute(
-            select(EvidenceSpan, DocumentVersion, Document, Workspace)
-            .join(DocumentVersion, DocumentVersion.id == EvidenceSpan.document_version_id)
-            .join(Document, Document.id == DocumentVersion.document_id)
-            .join(Workspace, Workspace.id == DocumentVersion.workspace_id)
-            .where(
-                EvidenceSpan.id == span_id,
-                Document.deleted_at.is_(None),
-                Workspace.deleted_at.is_(None),
-            )
-        ).first()
-        return row if row is not None else None
-
     for idx, raw_claim in enumerate(raw_output.claims):
         cid = (
             claim_ids[idx]
@@ -602,23 +600,32 @@ def verify_and_persist_claims(
         )
         verified_ids: List[str] = []
         invalid_ids: List[str] = []
+        citation_checks: List[CitationCheckItem] = []
+        claim_valid_spans: List[Dict[str, Any]] = []
         seen_verified: set[str] = set()
 
         def _append_verified(span_id: str, payload: Dict[str, Any]) -> None:
             if span_id not in seen_verified:
                 seen_verified.add(span_id)
                 verified_ids.append(span_id)
+                claim_valid_spans.append(payload)
             verified_spans_by_id[span_id] = payload
 
-        # 1) 校验 evidence_span_ids（含整段 ID 与预切分句子 ID）
+        # 1) 校验 evidence_span_ids（含整段 ID、预切分句子 ID，及版本/范围/删除/摘录位置校验）
         for ref_id in raw_claim.evidence_span_ids:
             if ref_id in sentence_map:
                 cand = sentence_map[ref_id]
-                if cand.parent_span_id not in retrieved_by_id:
-                    invalid_ids.append(ref_id)
-                    continue
-                loaded = _load_active_span(cand.parent_span_id)
-                if loaded is None:
+                check, loaded = validate_span_citation(
+                    db,
+                    ref_id=ref_id,
+                    span_id=cand.parent_span_id,
+                    case_id=case_id,
+                    principal_id=principal_id,
+                    allowed_version_ids=allowed_version_ids,
+                    allowed_doc_ids=allowed_doc_ids,
+                )
+                if not check.valid or loaded is None:
+                    citation_checks.append(check)
                     invalid_ids.append(ref_id)
                     continue
                 parent_span, version, document, workspace = loaded
@@ -629,6 +636,19 @@ def verify_and_persist_claims(
                     offset_end=cand.offset_end,
                     kind="sentence",
                 )
+                sub_check, _ = validate_span_citation(
+                    db,
+                    ref_id=ref_id,
+                    span_id=sub_span.id,
+                    case_id=case_id,
+                    principal_id=principal_id,
+                    allowed_version_ids=allowed_version_ids,
+                    allowed_doc_ids=allowed_doc_ids,
+                )
+                citation_checks.append(sub_check)
+                if not sub_check.valid:
+                    invalid_ids.append(ref_id)
+                    continue
                 _append_verified(
                     sub_span.id,
                     _span_payload(
@@ -637,33 +657,57 @@ def verify_and_persist_claims(
                 )
                 continue
 
-            if ref_id not in retrieved_by_id:
-                invalid_ids.append(ref_id)
-                continue
-
-            loaded = _load_active_span(ref_id)
-            if loaded is None:
+            check, loaded = validate_span_citation(
+                db,
+                ref_id=ref_id,
+                span_id=ref_id,
+                case_id=case_id,
+                principal_id=principal_id,
+                allowed_version_ids=allowed_version_ids,
+                allowed_doc_ids=allowed_doc_ids,
+            )
+            citation_checks.append(check)
+            if not check.valid or loaded is None:
                 invalid_ids.append(ref_id)
                 continue
             span, version, document, workspace = loaded
-            base_payload = dict(retrieved_by_id[ref_id])
+            base_payload = dict(retrieved_by_id.get(ref_id, {}))
             base_payload.update(
                 _span_payload(span, version=version, document=document, workspace=workspace)
             )
             _append_verified(span.id, base_payload)
 
-        # 2) 校验模型提出的原文子串；仅在验证通过后建立 EvidenceSpan
+        # 2) 校验模型提出的原文子串；仅在父级校验 + 子串验证双通过后建立 EvidenceSpan
         for qref in raw_claim.evidence_quotes:
-            if qref.evidence_span_id not in retrieved_by_id:
-                invalid_ids.append(f"{qref.evidence_span_id}:not_retrieved")
-                continue
-            loaded = _load_active_span(qref.evidence_span_id)
-            if loaded is None:
-                invalid_ids.append(f"{qref.evidence_span_id}:not_found")
+            check, loaded = validate_span_citation(
+                db,
+                ref_id=qref.evidence_span_id,
+                span_id=qref.evidence_span_id,
+                case_id=case_id,
+                principal_id=principal_id,
+                allowed_version_ids=allowed_version_ids,
+                allowed_doc_ids=allowed_doc_ids,
+            )
+            if not check.valid or loaded is None:
+                citation_checks.append(check)
+                invalid_ids.append(f"{qref.evidence_span_id}:{check.reason_code.lower()}")
                 continue
             parent_span, version, document, workspace = loaded
             offsets = _find_verified_substring(parent_span.text, qref.quote)
             if offsets is None:
+                citation_checks.append(
+                    CitationCheckItem(
+                        ref_id=qref.evidence_span_id,
+                        resolved_span_id=parent_span.id,
+                        valid=False,
+                        reason_code="QUOTE_MISMATCH",
+                        detail="模型提出的原文子串未在父级片段中找到",
+                        document_version_id=version.id,
+                        document_name=document.display_name or version.file_name,
+                        workspace_name=workspace.name,
+                        page=parent_span.page,
+                    )
+                )
                 invalid_ids.append(f"{qref.evidence_span_id}:quote_mismatch")
                 continue
             sub_span = _get_or_create_subspan(
@@ -673,6 +717,19 @@ def verify_and_persist_claims(
                 offset_end=offsets[1],
                 kind="quote",
             )
+            sub_check, _ = validate_span_citation(
+                db,
+                ref_id=qref.evidence_span_id,
+                span_id=sub_span.id,
+                case_id=case_id,
+                principal_id=principal_id,
+                allowed_version_ids=allowed_version_ids,
+                allowed_doc_ids=allowed_doc_ids,
+            )
+            citation_checks.append(sub_check)
+            if not sub_check.valid:
+                invalid_ids.append(f"{qref.evidence_span_id}:{sub_check.reason_code.lower()}")
+                continue
             _append_verified(
                 sub_span.id,
                 _span_payload(
@@ -680,57 +737,51 @@ def verify_and_persist_claims(
                 ),
             )
 
-        is_valid = len(verified_ids) > 0
-        validation_status = "validated" if is_valid else "invalid"
-        support_status = "supported" if is_valid else "unsupported"
-        support_reason = (
-            f"已核验 {len(verified_ids)} 处检索原文引用"
-            if is_valid
-            else "模型返回的证据 ID 或原文子串未通过核验"
+        is_citation_valid = len(verified_ids) > 0
+        validation_status = "validated" if is_citation_valid else "invalid"
+
+        # 3) Day 7 支持性检查：严格独立于“原文存在”校验
+        support_result = await check_claim_support(
+            raw_claim.text,
+            claim_valid_spans,
+            claim_confidence=raw_claim.confidence,
+            claim_statement_type=raw_claim.statement_type,
+            use_llm=use_llm_support_check,
         )
 
-        db.add(
-            Claim(
-                id=cid,
-                run_id=run.id,
-                text=raw_claim.text,
-                evidence_span_ids=verified_ids,
-                invalid_evidence_ids=invalid_ids,
-                confidence=raw_claim.confidence,
-                validation_status=validation_status,
-                support_status=support_status,
-                support_reason=support_reason,
-            )
+        claim_row = Claim(
+            id=cid,
+            run_id=run.id,
+            text=raw_claim.text,
+            evidence_span_ids=verified_ids,
+            invalid_evidence_ids=invalid_ids,
+            citation_checks=[c.model_dump() for c in citation_checks],
+            confidence=raw_claim.confidence,
+            validation_status=validation_status,
+            support_status=support_result.support_status,
+            support_reason=support_result.support_reason,
+            statement_type=support_result.statement_type,
+            omitted_conditions=support_result.omitted_conditions,
         )
-
-        verified_claims.append(
-            VerifiedClaimOut(
-                id=cid,
-                text=raw_claim.text,
-                evidence_span_ids=verified_ids,
-                invalid_evidence_ids=invalid_ids,
-                confidence=raw_claim.confidence,
-                validation_status=validation_status,
-                support_status=support_status,
-                support_reason=support_reason,
-                source_count=len(verified_ids),
-                is_sample=False,
-            )
-        )
+        db.add(claim_row)
+        verified_claims.append(serialize_claim(claim_row))
 
     run.status = "completed"
     run.finished_at = utcnow()
     db.commit()
 
-    has_insufficient = raw_output.has_insufficient_evidence or not any(
-        c.validation_status == "validated" for c in verified_claims
+    has_supported_claim = any(
+        c.validation_status == "validated"
+        and c.support_status in ("supported", "partially_supported")
+        for c in verified_claims
     )
+    has_insufficient = raw_output.has_insufficient_evidence or not has_supported_claim
     insufficient_reason = raw_output.insufficient_reason
     if has_insufficient and not insufficient_reason:
         insufficient_reason = (
-            "未找到通过引用核验的证据片段，无法给出有依据的结论。"
+            "未找到通过引用校验与支持性检查的证据片段，无法给出有依据的结论。"
             if not verified_claims
-            else "部分或全部结论缺少通过核验的证据引用。"
+            else "结论缺少有效引用或原文未支持结论，请查看核验理由并人工复核。"
         )
 
     return {
@@ -744,12 +795,22 @@ def verify_and_persist_claims(
     }
 
 
+_SUPPORT_LABELS = {
+    "supported": "支持",
+    "partially_supported": "部分支持",
+    "unsupported": "未找到支持",
+    "needs_human_review": "待人工判断",
+}
+
+
 def format_grounded_summary_text(verified_result: Dict[str, Any]) -> str:
-    """基于已核验结论或无依据状态生成简洁的对话文本总结。"""
+    """基于已核验结论或无依据状态生成简洁的对话文本总结（不把‘原文存在’等同于‘结论可靠’）。"""
     claims = [
         c
         for c in verified_result.get("claims", [])
         if c.get("validation_status") == "validated"
+        and c.get("effective_support_status", c.get("support_status"))
+        in ("supported", "partially_supported", "needs_human_review")
     ]
     if not claims:
         reason = (
@@ -764,8 +825,10 @@ def format_grounded_summary_text(verified_result: Dict[str, Any]) -> str:
         lines.append("")
     for idx, claim in enumerate(claims, start=1):
         suffix = f"（{claim['confidence']}）" if claim.get("confidence") else ""
+        st = claim.get("effective_support_status") or claim.get("support_status") or "needs_human_review"
+        st_label = _SUPPORT_LABELS.get(st, st)
         lines.append(
-            f"{idx}. {claim['text']}{suffix} `[{claim['source_count']} 处已核验来源]`"
+            f"{idx}. {claim['text']}{suffix} `[{st_label} · {claim['source_count']} 处原文]`"
         )
     if verified_result.get("has_insufficient_evidence") and verified_result.get(
         "insufficient_reason"

@@ -75,6 +75,15 @@ def _migrate_schema() -> None:
             ("stale_at", "DATETIME"),
             ("stale_reason", "VARCHAR(64)"),
         ),
+        "claims": (
+            ("statement_type", "VARCHAR(24) DEFAULT 'inferred'"),
+            ("citation_checks", "JSON DEFAULT '[]'"),
+            ("omitted_conditions", "JSON DEFAULT '[]'"),
+            ("human_override_status", "VARCHAR(32)"),
+            ("human_override_reason", "TEXT"),
+            ("human_override_by", "VARCHAR(128)"),
+            ("human_override_at", "DATETIME"),
+        ),
     }
     with engine.begin() as connection:
         for table, additions in columns.items():

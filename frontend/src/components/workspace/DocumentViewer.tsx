@@ -539,7 +539,57 @@ function ViewerBody({
 }) {
   const version = detail.version;
   const locate = useEvidenceLocator((state) => state.locate);
+  const clearTarget = useEvidenceLocator((state) => state.clear);
   const [warningsExpanded, setWarningsExpanded] = useState(false);
+  const [pendingCycle, setPendingCycle] = useState<{
+    targetPage: number;
+    direction: -1 | 1;
+  } | null>(null);
+
+  const pageCount = version.page_count ?? 1;
+
+  // 切换文档版本时取消挂起的跨页引用跳转
+  useEffect(() => {
+    setPendingCycle(null);
+  }, [version.id]);
+
+  // 跨页切换“上一处 / 下一处”时，等待目标页解析片段加载完成后自动定位到首处或末处
+  useEffect(() => {
+    if (!pendingCycle) return;
+    if (!content || content.version_id !== version.id) return;
+    if (content.page_number !== pendingCycle.targetPage) return;
+
+    const spans = content.spans.filter((span) => span.bboxes.length > 0);
+    if (spans.length > 0) {
+      const chosen =
+        pendingCycle.direction > 0 ? spans[0] : spans[spans.length - 1];
+      locate(
+        locateInputFromContentSpan(chosen, version, detail.document.display_name)
+      );
+      setPendingCycle(null);
+      return;
+    }
+
+    // 目标页没有可高亮文字框时，继续沿同一方向寻找下一页/上一页
+    const nextPage = pendingCycle.targetPage + pendingCycle.direction;
+    if (nextPage >= 1 && nextPage <= pageCount) {
+      setPage(nextPage);
+      setPendingCycle({
+        targetPage: nextPage,
+        direction: pendingCycle.direction,
+      });
+    } else {
+      setPendingCycle(null);
+    }
+  }, [
+    pendingCycle,
+    content,
+    version,
+    detail.document.display_name,
+    pageCount,
+    locate,
+    setPage,
+  ]);
 
   if (version.parse_status === 'failed') {
     return (
@@ -599,32 +649,65 @@ function ViewerBody({
     );
   }
 
-  const pageCount = version.page_count ?? 1;
   const restrictedWarnings = version.warnings.filter(
     (warning) => warning.code !== 'ENCODING_FALLBACK' && warning.code !== 'LONG_BLOCK_SPLIT'
   );
 
+  // 只有目标页与当前渲染页一致时才显示红框和定位上下文，翻页时旧页高亮立即消失
+  const targetOnCurrentPage =
+    target && (isText || target.page === page) ? target : null;
+
   const pageEvidenceSpans =
     (content?.spans ?? []).filter((span) => span.bboxes.length > 0);
-  const activeEvidenceIndex = target?.spanId
-    ? pageEvidenceSpans.findIndex((span) => span.id === target.spanId)
+  const activeEvidenceIndex = targetOnCurrentPage?.spanId
+    ? pageEvidenceSpans.findIndex((span) => span.id === targetOnCurrentPage.spanId)
     : -1;
-  const canCycle = isPdf && pageEvidenceSpans.length > 1;
+  const canCycle =
+    isPdf && (pageEvidenceSpans.length > 1 || (pageEvidenceSpans.length > 0 && pageCount > 1));
+  const atDocumentStart =
+    page <= 1 && (activeEvidenceIndex === 0 || pageEvidenceSpans.length === 0);
+  const atDocumentEnd =
+    page >= pageCount &&
+    (activeEvidenceIndex === pageEvidenceSpans.length - 1 ||
+      pageEvidenceSpans.length === 0);
 
   const jumpToSpan = (span: EvidenceSpan) => {
     locate(locateInputFromContentSpan(span, version, detail.document.display_name));
   };
 
   const cycleEvidence = (direction: -1 | 1) => {
-    if (pageEvidenceSpans.length === 0) return;
-    const next =
-      activeEvidenceIndex < 0
-        ? direction > 0
-          ? 0
-          : pageEvidenceSpans.length - 1
-        : (activeEvidenceIndex + direction + pageEvidenceSpans.length) %
-          pageEvidenceSpans.length;
-    jumpToSpan(pageEvidenceSpans[next]);
+    if (pageEvidenceSpans.length === 0) {
+      const nextPage = page + direction;
+      if (nextPage >= 1 && nextPage <= pageCount) {
+        clearTarget();
+        setPage(nextPage);
+        setPendingCycle({ targetPage: nextPage, direction });
+      }
+      return;
+    }
+
+    if (activeEvidenceIndex < 0) {
+      jumpToSpan(
+        direction > 0
+          ? pageEvidenceSpans[0]
+          : pageEvidenceSpans[pageEvidenceSpans.length - 1]
+      );
+      return;
+    }
+
+    const nextIndex = activeEvidenceIndex + direction;
+    if (nextIndex >= 0 && nextIndex < pageEvidenceSpans.length) {
+      jumpToSpan(pageEvidenceSpans[nextIndex]);
+      return;
+    }
+
+    // 到达本页首处或末处时，自动翻到上一页或下一页并定位对应证据
+    const nextPage = page + direction;
+    if (nextPage >= 1 && nextPage <= pageCount) {
+      clearTarget();
+      setPage(nextPage);
+      setPendingCycle({ targetPage: nextPage, direction });
+    }
   };
 
   return (
@@ -645,7 +728,12 @@ function ViewerBody({
               onChange={(event) => {
                 const next = Number(event.target.value);
                 if (Number.isFinite(next)) {
-                  setPage(Math.min(pageCount, Math.max(1, next)));
+                  const clamped = Math.min(pageCount, Math.max(1, next));
+                  setPendingCycle(null);
+                  if (target && target.page !== clamped) {
+                    clearTarget();
+                  }
+                  setPage(clamped);
                 }
               }}
               className="w-14 rounded border border-slate-300 bg-white px-2 py-1 text-center text-slate-700 focus:border-sky-400 focus:outline-none focus:ring-1 focus:ring-sky-100"
@@ -677,7 +765,9 @@ function ViewerBody({
         </div>
       </div>
 
-      {locationStatus && <LocationBanner status={locationStatus} target={target} />}
+      {targetOnCurrentPage && locationStatus && (
+        <LocationBanner status={locationStatus} target={targetOnCurrentPage} />
+      )}
 
       {canCycle && (
         <div className="flex flex-shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-3 py-1.5 text-[11px] text-slate-500 sm:px-4">
@@ -690,16 +780,18 @@ function ViewerBody({
           <div className="flex items-center gap-1">
             <button
               type="button"
+              disabled={atDocumentStart}
               onClick={() => cycleEvidence(-1)}
-              className="inline-flex items-center gap-0.5 rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 transition-colors hover:border-sky-300 hover:text-sky-700"
+              className="inline-flex items-center gap-0.5 rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 transition-colors hover:border-sky-300 hover:text-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <ChevronLeft className="h-3 w-3" />
               上一处
             </button>
             <button
               type="button"
+              disabled={atDocumentEnd}
               onClick={() => cycleEvidence(1)}
-              className="inline-flex items-center gap-0.5 rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 transition-colors hover:border-sky-300 hover:text-sky-700"
+              className="inline-flex items-center gap-0.5 rounded border border-slate-200 px-1.5 py-0.5 text-slate-600 transition-colors hover:border-sky-300 hover:text-sky-700 disabled:cursor-not-allowed disabled:opacity-40"
             >
               下一处
               <ChevronRight className="h-3 w-3" />
@@ -708,7 +800,7 @@ function ViewerBody({
         </div>
       )}
 
-      {target && <EvidenceContext target={target} />}
+      {targetOnCurrentPage && <EvidenceContext target={targetOnCurrentPage} />}
 
       {restrictedWarnings.length > 0 && (
         <div className="flex-shrink-0 border-b border-amber-200 bg-amber-50 text-[11px] leading-relaxed text-amber-800">
@@ -756,8 +848,8 @@ function ViewerBody({
           versionId={version.id}
           pageNumber={page}
           zoom={zoom}
-          activeEvidenceId={target?.spanId ?? null}
-          activeBboxes={target?.bboxes ?? []}
+          activeEvidenceId={targetOnCurrentPage?.spanId ?? null}
+          activeBboxes={targetOnCurrentPage?.bboxes ?? []}
           onPageMetrics={onPdfMetrics}
           onLoadError={onPdfError}
         />
