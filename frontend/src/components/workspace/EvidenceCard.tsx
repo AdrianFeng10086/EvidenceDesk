@@ -44,16 +44,22 @@ interface EvidenceDocGroup {
 }
 
 /**
- * search_evidence 工具调用的证据卡。
+ * retrieve_evidence / search_evidence 工具调用的证据卡。
  *
- * - 真实证据片段带 document_version_id / page / bboxes / context
+ * - 真实证据片段带 workspace_name / document_version_id / page / bboxes / context
  * - 点击“定位”精确定位；无文字框的 PDF 退回页级跳转
- * - PDF 底部渲染 assistant-ui DocumentReference 作为页级兜底
+ * - PDF 底部渲染 assistant-ui DocumentReference 作为页级兜底（不改造 Sources 承载坐标）
  * - TXT/Markdown 只显示段落/行范围，不伪造 PDF 页码
  */
-export const EvidenceCard = makeAssistantToolUI<EvidenceToolArgs, EvidenceToolResult>({
-  toolName: 'search_evidence',
-  render: function EvidenceCardImpl({ args, result, status }) {
+function EvidenceCardView({
+  args,
+  result,
+  status,
+}: {
+  args?: EvidenceToolArgs;
+  result?: EvidenceToolResult;
+  status: { type: string };
+}) {
     const isLoading = status.type === 'running' && !result;
     const spans = useMemo(() => result?.evidence_spans ?? [], [result]);
     const target = useEvidenceLocator((state) => state.target);
@@ -63,7 +69,7 @@ export const EvidenceCard = makeAssistantToolUI<EvidenceToolArgs, EvidenceToolRe
 
     const [expandedId, setExpandedId] = useState<string | null>(null);
     const [inlineError, setInlineError] = useState<string | null>(null);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useState(true);
 
     const groups = useMemo(() => groupByDocument(spans), [spans]);
     const targetGroup = target
@@ -191,6 +197,14 @@ export const EvidenceCard = makeAssistantToolUI<EvidenceToolArgs, EvidenceToolRe
                           className="min-w-0 flex-1 rounded-md text-left focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-sky-300"
                         >
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs">
+                            {span.workspace_name && (
+                              <span
+                                className="rounded-full border border-sky-200 bg-sky-50 px-2 py-0.5 text-[10px] font-medium text-sky-700"
+                                title={`来源空间：${span.workspace_name}`}
+                              >
+                                {span.workspace_name}
+                              </span>
+                            )}
                             <span
                               className="max-w-full truncate font-medium text-slate-700"
                               title={span.document_name}
@@ -314,6 +328,22 @@ export const EvidenceCard = makeAssistantToolUI<EvidenceToolArgs, EvidenceToolRe
         )}
       </div>
     );
+}
+
+export const RetrieveEvidenceCard = makeAssistantToolUI<
+  EvidenceToolArgs,
+  EvidenceToolResult
+>({
+  toolName: 'retrieve_evidence',
+  render: function RetrieveEvidenceCardImpl(props) {
+    return <EvidenceCardView {...props} />;
+  },
+});
+
+export const EvidenceCard = makeAssistantToolUI<EvidenceToolArgs, EvidenceToolResult>({
+  toolName: 'search_evidence',
+  render: function EvidenceCardImpl(props) {
+    return <EvidenceCardView {...props} />;
   },
 });
 

@@ -25,13 +25,25 @@ export interface ToolStartedEvent {
   timestamp: string;
 }
 
+export interface PageAnchor {
+  document_version_id: string;
+  document_name?: string | null;
+  workspace_name?: string | null;
+  page: number;
+  quote: string;
+}
+
 /**
- * search_evidence 返回的证据片段。
- * 真实检索结果带 document_version_id / bboxes；旧样例数据可能缺少这些字段。
+ * 检索或核验返回的真实证据片段。
  */
 export interface EvidenceSpanSample {
   id: string;
+  evidence_span_id?: string;
   document_version_id?: string;
+  document_id?: string;
+  workspace_id?: string;
+  workspace_name?: string | null;
+  source_label?: string | null;
   document_name: string;
   file_name?: string;
   file_suffix?: string;
@@ -40,6 +52,7 @@ export interface EvidenceSpanSample {
   support_level?: string;
   block_index?: number;
   kind?: string;
+  section_title?: string | null;
   text: string;
   char_start?: number;
   char_end?: number;
@@ -51,24 +64,43 @@ export interface EvidenceSpanSample {
 
 export interface SearchEvidenceResult {
   is_sample: boolean;
+  case_id?: string | null;
+  status?: string | null;
+  empty_reason?: string | null;
   note?: string | null;
   evidence_spans: EvidenceSpanSample[];
-}
-
-export interface ToolFinishedEvent {
-  type: 'tool_finished';
-  tool_name: string;
-  result: SearchEvidenceResult | Record<string, unknown>;
-  duration_ms: number;
-  timestamp: string;
+  page_anchors?: PageAnchor[];
 }
 
 export interface ClaimReady {
   id: string;
   text: string;
   evidence_span_ids: string[];
+  invalid_evidence_ids?: string[];
+  confidence?: string | null;
   validation_status: 'pending' | 'validated' | 'invalid';
+  support_status?: 'supported' | 'insufficient' | 'unsupported';
+  support_reason?: string | null;
+  source_count?: number;
   is_sample?: boolean;
+}
+
+export interface AnswerWithEvidenceResult {
+  run_id?: string | null;
+  claims: ClaimReady[];
+  evidence_spans: EvidenceSpanSample[];
+  has_insufficient_evidence: boolean;
+  insufficient_reason?: string | null;
+  summary?: string | null;
+  is_sample: boolean;
+}
+
+export interface ToolFinishedEvent {
+  type: 'tool_finished';
+  tool_name: string;
+  result: SearchEvidenceResult | AnswerWithEvidenceResult | Record<string, unknown>;
+  duration_ms: number;
+  timestamp: string;
 }
 
 export interface ClaimReadyEvent {

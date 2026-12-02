@@ -16,10 +16,68 @@ import re
 import unicodedata
 from typing import List
 
-TOKENIZER_VERSION = "cjk-uni-bigram-v1"
+TOKENIZER_VERSION = "cjk-uni-bigram-v2"
 
 CJK_RUN_RE = re.compile(r"[㐀-䶿一-鿿豈-﫿]+")
 ASCII_TERM_RE = re.compile(r"[a-z0-9]+(?:[._+-][a-z0-9]+)*")
+# 题号/条款序号归一化：把“第七题”“第7题”“第27条”与行首“7.”统一映射为 ord_<N>
+ORDINAL_PHRASE_RE = re.compile(r"第([一二三四五六七八九十百零〇\d]+)\s*(?:题|条|项|款|问|道|节)")
+ITEM_PREFIX_RE = re.compile(r"(?:^|[\n>])\s*(\d{1,3})\s*[.、．]\s*\S")
+
+_CN_DIGITS = {
+    "零": 0,
+    "〇": 0,
+    "一": 1,
+    "二": 2,
+    "两": 2,
+    "三": 3,
+    "四": 4,
+    "五": 5,
+    "六": 6,
+    "七": 7,
+    "八": 8,
+    "九": 9,
+}
+
+
+def parse_chinese_or_arabic_int(raw: str) -> int | None:
+    """将阿拉伯数字或常见中文数字（1~999）转为整数。"""
+    s = (raw or "").strip()
+    if not s:
+        return None
+    if s.isdigit():
+        return int(s)
+
+    total = 0
+    current = 0
+    for ch in s:
+        if ch in _CN_DIGITS:
+            current = _CN_DIGITS[ch]
+        elif ch == "十":
+            total += (current if current > 0 else 1) * 10
+            current = 0
+        elif ch == "百":
+            total += (current if current > 0 else 1) * 100
+            current = 0
+        else:
+            return None
+    total += current
+    return total if total > 0 else None
+
+
+def extract_ordinal_tokens(text: str) -> List[str]:
+    """提取标准化的序号词项（如 '第七题' / '7.' -> 'ord_7'）。"""
+    normalized = _normalize(text)
+    found: List[str] = []
+    for match in ORDINAL_PHRASE_RE.finditer(normalized):
+        num = parse_chinese_or_arabic_int(match.group(1))
+        if num is not None:
+            found.append(f"ord_{num}")
+    for match in ITEM_PREFIX_RE.finditer(normalized):
+        num = int(match.group(1))
+        if num > 0:
+            found.append(f"ord_{num}")
+    return found
 
 # 单字虚词/疑问词，以及常见问句短语
 STOPWORDS = {
@@ -108,6 +166,9 @@ def tokenize(text: str) -> List[str]:
             continue
         if len(term) >= 2 or term.isdigit():
             tokens.append(term)
+
+    for ord_token in extract_ordinal_tokens(text):
+        tokens.append(ord_token)
 
     return tokens
 

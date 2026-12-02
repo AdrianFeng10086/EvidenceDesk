@@ -396,6 +396,40 @@ class Run(Base):
     finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
     case: Mapped["Case"] = relationship(back_populates="runs")
+    claims: Mapped[List["Claim"]] = relationship(
+        back_populates="run", cascade="all, delete-orphan"
+    )
+
+
+class Claim(Base):
+    """带证据回答生成的结构化结论及引用核验状态。"""
+
+    __tablename__ = "claims"
+    __table_args__ = (Index("idx_claims_run", "run_id", "created_at"),)
+
+    id: Mapped[str] = mapped_column(
+        String(64), primary_key=True, default=lambda: new_id("claim")
+    )
+    run_id: Mapped[str] = mapped_column(
+        String(64),
+        ForeignKey("runs.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    evidence_span_ids: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    invalid_evidence_ids: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    confidence: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    validation_status: Mapped[str] = mapped_column(
+        String(24), default="pending", nullable=False
+    )
+    support_status: Mapped[str] = mapped_column(
+        String(24), default="supported", nullable=False
+    )
+    support_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+    run: Mapped["Run"] = relationship(back_populates="claims")
 
 
 class SourceTombstone(Base):

@@ -27,7 +27,8 @@ import {
 import { MarkdownContent } from '@/components/markdown/MarkdownContent';
 import { createEvidenceDeskAdapter } from '@/lib/chat-adapter';
 import { cn } from '@/lib/utils';
-import { EvidenceCard } from './EvidenceCard';
+import { AnswerWithEvidenceCard } from './AnswerWithEvidenceCard';
+import { EvidenceCard, RetrieveEvidenceCard } from './EvidenceCard';
 
 interface ChatPanelProps {
   workspaceId: string;
@@ -57,8 +58,10 @@ export function ChatPanel({ workspaceId }: ChatPanelProps) {
 
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      {/* 注册 search_evidence 的折叠证据卡（Day 2 为明确标注的样例数据） */}
+      {/* 注册 retrieve_evidence / search_evidence 与 answer_with_evidence 自定义 Tool UI */}
+      <RetrieveEvidenceCard />
       <EvidenceCard />
+      <AnswerWithEvidenceCard />
       <ThreadView workspaceId={workspaceId} />
     </AssistantRuntimeProvider>
   );

@@ -2,18 +2,28 @@ import type { ChatModelAdapter, ChatModelRunResult, ThreadMessage } from '@assis
 
 import { parseSseStream } from './sse';
 import type {
+  AnswerWithEvidenceResult,
+  ClaimReady,
   EvidenceSpanSample,
+  PageAnchor,
   SearchEvidenceResult,
   StreamEvent,
 } from './types/stream-events';
 
-export type EvidenceToolArgs = { query: string };
+export type EvidenceToolArgs = { query: string; case_id?: string; workspace_id?: string };
 export type EvidenceToolResult = {
   is_sample: boolean;
+  case_id?: string | null;
+  status?: string | null;
+  empty_reason?: string | null;
   note?: string | null;
   evidence_spans: EvidenceSpanSample[];
+  page_anchors?: PageAnchor[];
   claim_text?: string;
 };
+
+export type AnswerWithEvidenceToolArgs = { query: string; case_id?: string };
+export type AnswerWithEvidenceToolResult = AnswerWithEvidenceResult;
 
 function extractText(message: ThreadMessage): string {
   return message.content
@@ -37,11 +47,24 @@ function createAbortError(): Error {
   return error;
 }
 
+function upsertClaim(claims: ClaimReady[], next: ClaimReady): ClaimReady[] {
+  const index = claims.findIndex((item) => item.id === next.id);
+  if (index === -1) {
+    return [...claims, next];
+  }
+  const updated = claims.slice();
+  updated[index] = next;
+  return updated;
+}
+
 /**
  * 将 FastAPI 的 SSE 事件流转换为 assistant-ui 的 ChatModelAdapter。
- * Day 2 范围：仅转发文本内容；search_evidence 工具调用返回明确标注的样例证据。
+ * Day 6：先接收 retrieve_evidence 工具结果，再接收 answer_with_evidence 逐条待核验/已核验结论。
  */
-export function createEvidenceDeskAdapter(workspaceId: string): ChatModelAdapter {
+export function createEvidenceDeskAdapter(
+  workspaceId: string,
+  caseId?: string
+): ChatModelAdapter {
   return {
     async *run({ messages, abortSignal }) {
       const backendMessages = messages.map((m) => ({
@@ -50,21 +73,52 @@ export function createEvidenceDeskAdapter(workspaceId: string): ChatModelAdapter
       }));
 
       let text = '';
-      let toolArgs: EvidenceToolArgs | null = null;
-      let toolResult: EvidenceToolResult | null = null;
-      const toolCallId = 'evidence-search';
+      let retrievalToolName: 'retrieve_evidence' | 'search_evidence' = 'retrieve_evidence';
+      let retrievalArgs: EvidenceToolArgs | null = null;
+      let retrievalResult: EvidenceToolResult | null = null;
+
+      let answerArgs: AnswerWithEvidenceToolArgs | null = null;
+      let answerResult: AnswerWithEvidenceToolResult | null = null;
+      let pendingClaims: ClaimReady[] = [];
 
       function buildResult(): ChatModelRunResult {
-        const content: ChatModelRunResult['content'] = [{ type: 'text', text }];
-        if (toolArgs) {
+        const content: ChatModelRunResult['content'] = [];
+        if (text) {
+          content.push({ type: 'text', text });
+        }
+        if (retrievalArgs) {
           content.push({
             type: 'tool-call',
-            toolCallId,
-            toolName: 'search_evidence',
-            args: toolArgs,
-            argsText: JSON.stringify(toolArgs),
-            result: toolResult ?? undefined,
+            toolCallId: 'evidence-retrieve',
+            toolName: retrievalToolName,
+            args: retrievalArgs,
+            argsText: JSON.stringify(retrievalArgs),
+            result: retrievalResult ?? undefined,
           });
+        }
+        if (answerArgs) {
+          const effectiveAnswerResult: AnswerWithEvidenceToolResult | undefined =
+            answerResult ??
+            (pendingClaims.length > 0
+              ? {
+                  claims: pendingClaims,
+                  evidence_spans: retrievalResult?.evidence_spans ?? [],
+                  has_insufficient_evidence: false,
+                  is_sample: false,
+                }
+              : undefined);
+
+          content.push({
+            type: 'tool-call',
+            toolCallId: 'answer-with-evidence',
+            toolName: 'answer_with_evidence',
+            args: answerArgs,
+            argsText: JSON.stringify(answerArgs),
+            result: effectiveAnswerResult,
+          });
+        }
+        if (content.length === 0) {
+          content.push({ type: 'text', text: '' });
         }
         return { content };
       }
@@ -75,6 +129,7 @@ export function createEvidenceDeskAdapter(workspaceId: string): ChatModelAdapter
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             workspace_id: workspaceId,
+            ...(caseId ? { case_id: caseId } : {}),
             messages: backendMessages,
           }),
           signal: abortSignal,
@@ -96,29 +151,59 @@ export function createEvidenceDeskAdapter(workspaceId: string): ChatModelAdapter
               yield buildResult();
               break;
             case 'tool_started':
-              toolArgs = event.arguments as EvidenceToolArgs;
-              yield buildResult();
-              break;
-            case 'tool_finished': {
-              const result = event.result as SearchEvidenceResult;
-              toolResult = {
-                is_sample: result.is_sample,
-                note: result.note,
-                evidence_spans: result.evidence_spans,
-              };
-              yield buildResult();
-              break;
-            }
-            case 'claim_ready':
-              if (toolResult) {
-                toolResult = {
-                  is_sample: toolResult.is_sample,
-                  note: toolResult.note,
-                  evidence_spans: toolResult.evidence_spans,
-                  claim_text: event.claim.text,
-                };
+              if (
+                event.tool_name === 'retrieve_evidence' ||
+                event.tool_name === 'search_evidence'
+              ) {
+                retrievalToolName = event.tool_name;
+                retrievalArgs = event.arguments as EvidenceToolArgs;
+                yield buildResult();
+              } else if (event.tool_name === 'answer_with_evidence') {
+                answerArgs = event.arguments as AnswerWithEvidenceToolArgs;
                 yield buildResult();
               }
+              break;
+            case 'tool_finished':
+              if (
+                event.tool_name === 'retrieve_evidence' ||
+                event.tool_name === 'search_evidence'
+              ) {
+                const result = event.result as SearchEvidenceResult;
+                retrievalResult = {
+                  is_sample: result.is_sample,
+                  case_id: result.case_id,
+                  status: result.status,
+                  empty_reason: result.empty_reason,
+                  note: result.note,
+                  evidence_spans: result.evidence_spans ?? [],
+                  page_anchors: result.page_anchors ?? [],
+                };
+                yield buildResult();
+              } else if (event.tool_name === 'answer_with_evidence') {
+                const result = event.result as AnswerWithEvidenceResult;
+                answerResult = {
+                  run_id: result.run_id,
+                  claims: result.claims ?? [],
+                  evidence_spans: result.evidence_spans ?? [],
+                  has_insufficient_evidence: Boolean(result.has_insufficient_evidence),
+                  insufficient_reason: result.insufficient_reason,
+                  summary: result.summary,
+                  is_sample: Boolean(result.is_sample),
+                };
+                pendingClaims = answerResult.claims;
+                yield buildResult();
+              }
+              break;
+            case 'claim_ready':
+              pendingClaims = upsertClaim(pendingClaims, event.claim);
+              if (answerResult !== null) {
+                const currentAnswer: AnswerWithEvidenceToolResult = answerResult;
+                answerResult = {
+                  ...currentAnswer,
+                  claims: upsertClaim(currentAnswer.claims, event.claim),
+                };
+              }
+              yield buildResult();
               break;
             case 'run_finished':
               yield buildResult();

@@ -17,10 +17,13 @@ from typing import Iterable, List, Optional, Sequence
 from db.models import EvidenceSpan
 
 # 纯文本样例常保留 Markdown/中文序号标题，但解析器会按 .txt 当成段落；
-# 这里按首行特征补充章节识别，不改变 EvidenceSpan 本身的 kind。
+# 这里按首行特征补充章节与条目（题号/条款）两级识别，不改变 EvidenceSpan 本身的 kind。
 _HEADING_TEXT_RE = re.compile(
     r"^\s*(?:#{1,6}\s+\S|第[一二三四五六七八九十百\d]+[章节篇部分]|[一二三四五六七八九十]+、)"
 )
+_ITEM_NUM_RE = re.compile(r"^\s*(\d{1,3})\s*[.、．]\s+\S")
+_CLAUSE_ITEM_RE = re.compile(r"^\s*第([一二三四五六七八九十百\d]+)[条项款题]\b")
+_ANSWER_MARKER_RE = re.compile(r"^\s*(?:参考答案|答案|解答|解析)\s*[：:]")
 
 
 def sha256_text(text: str) -> str:
@@ -126,30 +129,79 @@ def _looks_like_heading(text: str) -> bool:
     return bool(_HEADING_TEXT_RE.match(first_line))
 
 
+def _extract_item_number(text: str) -> Optional[int]:
+    first_line = (text or "").lstrip("\n").split("\n", 1)[0].strip()
+    if not first_line:
+        return None
+    m = _ITEM_NUM_RE.match(first_line)
+    if m:
+        return int(m.group(1))
+    return None
+
+
+def _compose_section_title(
+    chapter: Optional[str], item: Optional[str]
+) -> Optional[str]:
+    if chapter and item:
+        return f"{chapter} > {item}"
+    return item or chapter
+
+
 def chunk_spans(
     spans: Sequence[EvidenceSpan],
     *,
     max_chars: int,
     overlap_chars: int,
 ) -> List[ChunkDraft]:
-    """按阅读顺序分块，并把最近一级标题写入块上下文。
+    """按阅读顺序分块，并维护“一级章节 > 二级条目（题号/条款）”两级标题上下文。
 
-    TXT/Markdown 的列表项或段落本身常常不含“申报材料”“住宿费标准”等
-    章节词，只靠片段文本会丢失上下文；保留 section_title 可以显著改善
-    BM25 与向量召回，同时返回给用户的 text 仍是真实片段。
+    - 一级标题（一、/第X章/# 标题）更新 chapter，并清空当前 item；
+    - 二级条目（7. xxx / 第七条 xxx）更新 item，避免答案内部子步骤（1. 2. 3.）误覆写大题号；
+    - 后续的参考答案、要点列表与跨页续段都会自动继承该条目的 section_title，
+      同时返回给用户的 text 与 EvidenceSpan 坐标保持原样。
     """
     drafts: List[ChunkDraft] = []
-    current_section: Optional[str] = None
+    current_chapter: Optional[str] = None
+    current_item: Optional[str] = None
+    last_item_num = 0
+    in_answer = False
+
     for span in spans:
-        is_heading = (span.kind or "") == "heading" or _looks_like_heading(span.text)
+        raw_text = (span.text or "").strip()
+        first_line = raw_text.split("\n", 1)[0].strip() if raw_text else ""
+
+        is_heading = (span.kind or "") == "heading" or _looks_like_heading(raw_text)
         if is_heading:
-            current_section = span.text.strip()
+            current_chapter = first_line[:80]
+            current_item = None
+            in_answer = False
+        else:
+            if _ANSWER_MARKER_RE.match(first_line):
+                in_answer = True
+            elif _CLAUSE_ITEM_RE.match(first_line):
+                current_item = first_line[:100]
+                in_answer = False
+            else:
+                num = _extract_item_number(raw_text)
+                if num is not None:
+                    is_new_top_item = (
+                        (last_item_num == 0 and num == 1)
+                        or (num == last_item_num + 1)
+                        or (not in_answer and num > last_item_num)
+                        or (current_item is None and num == 1)
+                    )
+                    if is_new_top_item:
+                        last_item_num = num
+                        current_item = first_line[:100]
+                        in_answer = False
+
+        section_title = _compose_section_title(current_chapter, current_item)
         drafts.extend(
             chunk_span(
                 span,
                 max_chars=max_chars,
                 overlap_chars=overlap_chars,
-                section_title=current_section,
+                section_title=section_title,
                 kind_override="heading" if is_heading else None,
             )
         )

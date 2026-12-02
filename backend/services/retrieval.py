@@ -52,7 +52,7 @@ from services.indexing import (
     effective_index_status,
     index_status_reason,
 )
-from services.tokenizer import query_terms, tokenize
+from services.tokenizer import extract_ordinal_tokens, query_terms, tokenize
 
 EMPTY_NO_SCOPE = "NO_SCOPE"
 EMPTY_ALL_SOURCES_DELETED = "ALL_SOURCES_DELETED"
@@ -821,6 +821,27 @@ def retrieve_evidence(
             vector_weight=settings.retrieval_vector_weight,
             keyword_weight=settings.retrieval_keyword_weight,
         )
+        # 当问题明确指定题号/条款序号（如“第七题”“第27条”）时，对命中精确序号标记的块加权，
+        # 避免向量相似度把第 6 题、第 27 题排到第 7 题前面。
+        query_ordinals = set(extract_ordinal_tokens(query))
+        if query_ordinals:
+            fused_map = dict(fused)
+            matched_ordinal_ids = set()
+            for chunk_id, chunk in chunks_by_id.items():
+                chunk_ordinals = set(extract_ordinal_tokens(chunk_index_text(chunk)))
+                if chunk_ordinals & query_ordinals:
+                    matched_ordinal_ids.add(chunk_id)
+                    fused_map[chunk_id] = fused_map.get(chunk_id, 0.0) + 1.0
+            if matched_ordinal_ids:
+                fused = sorted(
+                    fused_map.items(),
+                    key=lambda item: (
+                        -item[1],
+                        chunks_by_id[item[0]].page if item[0] in chunks_by_id else 10**9,
+                        chunks_by_id[item[0]].block_index if item[0] in chunks_by_id else 10**9,
+                        item[0],
+                    ),
+                )
         counts["fused_candidates"] = len(fused)
         if not fused:
             raise _StopRetrieval(EMPTY_NO_MATCH)
