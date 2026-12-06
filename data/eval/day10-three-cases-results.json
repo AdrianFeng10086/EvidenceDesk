@@ -1,0 +1,120 @@
+{
+  "version": "v0.1",
+  "generated_at": "2026-12-06T09:29:00Z",
+  "data_disclaimer": "本验收记录中的三个案例均使用 data/examples/ 下的自建演示规则文档，用于端到端验证导入、检索、定位、补问、核对、对照与报告导出链路，不代表真实机构制度。",
+  "cases": [
+    {
+      "template_key": "project_application",
+      "title": "案例一：科研项目申报条件核查（演示数据）",
+      "is_demo_data": true,
+      "case_id": "case_caf7b8e1d5554311953dfbb9ac188151",
+      "retrieval_hits": 5,
+      "located_span_id": "span_3b9c705b069c42fca35b25e744c08a47",
+      "verified_claims_count": 1,
+      "clarification_keys_before_facts": [
+        "project_type",
+        "applicant_role"
+      ],
+      "checklist_summary_after_facts": {
+        "total": 1,
+        "met": 1,
+        "not_met": 0,
+        "insufficient_info": 0,
+        "needs_human": 0,
+        "stale": 0,
+        "human_confirmed": 0,
+        "clarifications": 0
+      },
+      "comparisons": [
+        {
+          "topic": "校内预审与上级报送时间对照",
+          "comparison_status": "different_stage_or_scope",
+          "status_label": "适用范围/流程节点不同",
+          "left_workspace": "制度主空间（演示）",
+          "right_workspace": "制度主空间（演示）"
+        },
+        {
+          "topic": "在研未结题人员申报资格跨空间对照",
+          "comparison_status": "conflict_needs_review",
+          "status_label": "存在待核实冲突",
+          "left_workspace": "制度主空间（演示）",
+          "right_workspace": "补充口径空间（演示）"
+        }
+      ],
+      "report_id": "rpt_b45b7510f36f42348dfde97151fea405",
+      "report_evidence_workspaces": [
+        "制度主空间（演示）",
+        "补充口径空间（演示）"
+      ],
+      "report_html_length": 11867,
+      "post_delete_preservation": {
+        "deleted_document_name": "演示补充口径_院系推荐.txt",
+        "excerpt_preserved": true,
+        "source_status_at_export": "active",
+        "current_source_status": "document_deleted",
+        "source_deleted_after_export": true
+      }
+    },
+    {
+      "template_key": "expense_reimbursement",
+      "title": "案例二：员工费用报销核查（演示数据）",
+      "is_demo_data": true,
+      "case_id": "case_44863ea9b24d4f849c3c8442a3d9442d",
+      "retrieval_hits": 5,
+      "located_span_id": "span_456ab570d7f24f24b7a49640029a3087",
+      "verified_claims_count": 1,
+      "clarification_keys_before_facts": [
+        "expense_type",
+        "daily_amount",
+        "has_invoice"
+      ],
+      "checklist_summary_after_facts": {
+        "total": 11,
+        "met": 6,
+        "not_met": 3,
+        "insufficient_info": 0,
+        "needs_human": 2,
+        "stale": 0,
+        "human_confirmed": 0,
+        "clarifications": 0
+      },
+      "comparisons": [],
+      "report_id": "rpt_3fe01a85011a482ab5db62ff37edfa10",
+      "report_evidence_workspaces": [
+        "制度主空间（演示）"
+      ],
+      "report_html_length": 11697,
+      "post_delete_preservation": null
+    },
+    {
+      "template_key": "warranty_service",
+      "title": "案例三：设备保修与服务条款核查（演示数据）",
+      "is_demo_data": true,
+      "case_id": "case_9dcefbf93ff140a09ea1e72d22d0bf0d",
+      "retrieval_hits": 5,
+      "located_span_id": "span_b1e1ff86b6214319bad825c1da5d6a71",
+      "verified_claims_count": 1,
+      "clarification_keys_before_facts": [
+        "purchase_date",
+        "damage_cause"
+      ],
+      "checklist_summary_after_facts": {
+        "total": 1,
+        "met": 1,
+        "not_met": 0,
+        "insufficient_info": 0,
+        "needs_human": 0,
+        "stale": 0,
+        "human_confirmed": 0,
+        "clarifications": 0
+      },
+      "comparisons": [],
+      "report_id": "rpt_3b88bba074264fa5acf4bdc0a7cf94d9",
+      "report_evidence_workspaces": [
+        "制度主空间（演示）"
+      ],
+      "report_html_length": 6873,
+      "post_delete_preservation": null
+    }
+  ]
+}

@@ -17,6 +17,7 @@ import {
 import {
   AlertCircle,
   ClipboardCheck,
+  GitCompare,
   Loader2,
   MessagesSquare,
   Plus,
@@ -38,6 +39,7 @@ import { cn } from '@/lib/utils';
 import { AnswerWithEvidenceCard } from './AnswerWithEvidenceCard';
 import { CaseScopeModal } from './CaseScopeModal';
 import { ChecklistPanel } from './ChecklistPanel';
+import { ComparisonReportPanel } from './ComparisonReportPanel';
 import { EvidenceCard, RetrieveEvidenceCard } from './EvidenceCard';
 import {
   CompareRequirementsCard,
@@ -65,7 +67,7 @@ const SUGGESTIONS = [
  * - 运行状态、停止生成、失败重试均由运行时状态驱动
  */
 export function ChatPanel({ workspaceId }: ChatPanelProps) {
-  const [activeTab, setActiveTab] = useState<'chat' | 'checklist'>('chat');
+  const [activeTab, setActiveTab] = useState<'chat' | 'checklist' | 'compare'>('chat');
   const [cases, setCases] = useState<CaseSummary[]>([]);
   const [templates, setTemplates] = useState<CaseTemplate[]>([]);
   const [templateFilter, setTemplateFilter] = useState('');
@@ -158,6 +160,19 @@ export function ChatPanel({ workspaceId }: ChatPanelProps) {
                 <ClipboardCheck className="h-3.5 w-3.5" />
                 条件核对与事实
               </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('compare')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors',
+                  activeTab === 'compare'
+                    ? 'bg-white text-sky-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                )}
+              >
+                <GitCompare className="h-3.5 w-3.5" />
+                对照与报告
+              </button>
             </div>
           </div>
 
@@ -207,7 +222,7 @@ export function ChatPanel({ workspaceId }: ChatPanelProps) {
 
         {activeTab === 'chat' ? (
           <ThreadView workspaceId={workspaceId} />
-        ) : (
+        ) : activeTab === 'checklist' ? (
           <ChecklistPanel
             caseId={activeCaseId}
             refreshTrigger={checklistRefreshTick}
@@ -218,6 +233,14 @@ export function ChatPanel({ workspaceId }: ChatPanelProps) {
             onEditScope={(detail) => {
               setEditingCase(detail);
               setModalMode('edit-scope');
+            }}
+          />
+        ) : (
+          <ComparisonReportPanel
+            caseId={activeCaseId}
+            onCreateCase={() => {
+              setEditingCase(null);
+              setModalMode('create');
             }}
           />
         )}

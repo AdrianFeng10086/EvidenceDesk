@@ -69,6 +69,7 @@ from services.citation_validator import (
     serialize_claim,
     validate_span_citation,
 )
+from services.clause_comparison import build_clause_profile, classify_clause_comparison
 from services.llm import default_params, llm_model
 from services.support_checker import _extract_condition_clauses, _extract_number_units
 
@@ -146,51 +147,64 @@ def _register_span_in_retrieval(
 def _build_requirement_diff(
     left: Dict[str, Any], right: Dict[str, Any], topic: Optional[str]
 ) -> Dict[str, Any]:
-    """程序化比对两处已校验原文的数值、期限、例外条件与版本/空间来源差异。"""
-    left_text = left.get("text") or ""
-    right_text = right.get("text") or ""
-    left_nums = [f"{v}{u}" for v, u in _extract_number_units(left_text)]
-    right_nums = [f"{v}{u}" for v, u in _extract_number_units(right_text)]
-    left_conds = _extract_condition_clauses([left_text])
-    right_conds = _extract_condition_clauses([right_text])
-
-    differences: List[str] = []
-    if set(left_nums) != set(right_nums):
-        differences.append(
-            f"数值/期限差异：来源 A 为 {left_nums or ['无明确数值']}，来源 B 为 {right_nums or ['无明确数值']}"
-        )
-    if set(left_conds) != set(right_conds):
-        differences.append(
-            f"前提/例外条件差异：来源 A 为 {left_conds or ['无']}，来源 B 为 {right_conds or ['无']}"
-        )
-    if not differences:
-        if left_text.strip() == right_text.strip():
-            differences.append("两处摘录正文一致，未发现文字差异。")
-        else:
-            differences.append("两处摘录表述存在文字差异，请结合原文上下文核对适用范围。")
-
-    same_doc = bool(
-        left.get("document_id") and left.get("document_id") == right.get("document_id")
+    """程序化比对两处已校验原文的适用对象、动作、前提与冲突/替代状态（复用 Day 10 对照引擎）。"""
+    left_profile = build_clause_profile(
+        span_id=str(left.get("id") or ""),
+        document_id=str(left.get("document_id") or ""),
+        document_version_id=str(left.get("document_version_id") or ""),
+        document_name=str(left.get("document_name") or ""),
+        file_name=str(left.get("file_name") or left.get("document_name") or ""),
+        file_version=int(left.get("file_version") or 1),
+        workspace_id=str(left.get("workspace_id") or ""),
+        workspace_name=str(left.get("workspace_name") or ""),
+        page=int(left.get("page") or 1),
+        applicable_scope=left.get("applicable_scope"),
+        text=str(left.get("text") or ""),
+        bboxes=list(left.get("bboxes") or []),
     )
-    same_ws = bool(
-        left.get("workspace_id") and left.get("workspace_id") == right.get("workspace_id")
+    right_profile = build_clause_profile(
+        span_id=str(right.get("id") or ""),
+        document_id=str(right.get("document_id") or ""),
+        document_version_id=str(right.get("document_version_id") or ""),
+        document_name=str(right.get("document_name") or ""),
+        file_name=str(right.get("file_name") or right.get("document_name") or ""),
+        file_version=int(right.get("file_version") or 1),
+        workspace_id=str(right.get("workspace_id") or ""),
+        workspace_name=str(right.get("workspace_name") or ""),
+        page=int(right.get("page") or 1),
+        applicable_scope=right.get("applicable_scope"),
+        text=str(right.get("text") or ""),
+        bboxes=list(right.get("bboxes") or []),
     )
-    comparison_kind = (
-        "version_diff"
-        if same_doc and left.get("document_version_id") != right.get("document_version_id")
-        else ("cross_workspace_diff" if not same_ws else "cross_document_diff")
-    )
-
+    compared = classify_clause_comparison(left_profile, right_profile, topic=topic)
+    left_enriched = {
+        **left,
+        "subject": left_profile.subject,
+        "action": left_profile.action,
+        "premise": left_profile.premise,
+        "polarity": left_profile.polarity,
+    }
+    right_enriched = {
+        **right,
+        "subject": right_profile.subject,
+        "action": right_profile.action,
+        "premise": right_profile.premise,
+        "polarity": right_profile.polarity,
+    }
     return {
-        "topic": topic or "条款差异对比",
-        "comparison_kind": comparison_kind,
-        "left": left,
-        "right": right,
-        "left_numbers": left_nums,
-        "right_numbers": right_nums,
-        "left_conditions": left_conds,
-        "right_conditions": right_conds,
-        "differences": differences,
+        "topic": compared.topic,
+        "comparison_kind": compared.comparison_kind,
+        "comparison_status": compared.comparison_status,
+        "status_label": compared.status_label,
+        "rationale": compared.rationale,
+        "auto_overwrite_disabled": True,
+        "left": left_enriched,
+        "right": right_enriched,
+        "left_numbers": left_profile.extracted_numbers,
+        "right_numbers": right_profile.extracted_numbers,
+        "left_conditions": _extract_condition_clauses([left_profile.text]),
+        "right_conditions": _extract_condition_clauses([right_profile.text]),
+        "differences": compared.differences,
         "is_sample": False,
     }
 

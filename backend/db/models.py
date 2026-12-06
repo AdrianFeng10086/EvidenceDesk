@@ -627,6 +627,30 @@ class RetrievalLog(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
 
+class ReportSnapshot(Base):
+    """Day 10: 自包含核查报告快照（导出后即使原文档被删除仍保留摘录与导出时来源状态）。"""
+
+    __tablename__ = "report_snapshots"
+    __table_args__ = (
+        Index("idx_report_snapshots_case", "case_id", "created_at"),
+        Index("idx_report_snapshots_owner", "owner_id"),
+    )
+
+    id: Mapped[str] = mapped_column(
+        String(64), primary_key=True, default=lambda: new_id("rpt")
+    )
+    case_id: Mapped[Optional[str]] = mapped_column(
+        String(64), ForeignKey("cases.id", ondelete="SET NULL"), nullable=True
+    )
+    owner_id: Mapped[str] = mapped_column(String(128), nullable=False)
+    title: Mapped[str] = mapped_column(String(240), nullable=False)
+    is_demo_data: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    scope_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    # 冻结后的自包含报告 JSON 快照（结论、证据摘录+来源空间+导出时状态、事实、核对项、待确认项、对照记录、运行快照）
+    snapshot_json: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
+
+
 # ---------------------------------------------------------------------------
 # 版本内容不可变保护
 # ---------------------------------------------------------------------------
