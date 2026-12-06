@@ -11,9 +11,11 @@ from sqlalchemy.orm import Session
 from core.database import get_db
 from db.models import Case, Claim, Run, utcnow
 from schemas.answer import ClaimSupportOverrideRequest, VerifiedClaimOut
-from services.access import Principal, get_principal
+from schemas.tools import RunTraceOut
+from services.access import Principal, get_principal, require_case_access
 from services.citation_validator import revalidate_claim_citations, serialize_claim
 from services.errors import AppError, ForbiddenError, NotFoundError
+from services.tool_workflow import serialize_run_trace
 
 router = APIRouter()
 
@@ -67,6 +69,36 @@ def list_run_claims(
         "case_id": case.id,
         "claims": [serialize_claim(c).model_dump() for c in claims],
     }
+
+
+@router.get("/runs/{run_id}", response_model=RunTraceOut, tags=["执行追踪"])
+def get_run_trace(
+    run_id: str,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+) -> RunTraceOut:
+    """获取单次任务的完整可追溯事件记录（tool_events、用量、停止原因与核验后结论）。"""
+    run = db.get(Run, run_id)
+    if run is None:
+        raise NotFoundError("执行记录不存在", code="RUN_NOT_FOUND")
+    case = db.get(Case, run.case_id)
+    if case is None or case.owner_id != principal.id:
+        raise ForbiddenError("无权访问该执行记录", code="RUN_FORBIDDEN")
+    return serialize_run_trace(db, run, principal_id=principal.id)
+
+
+@router.get("/cases/{case_id}/runs", response_model=List[RunTraceOut], tags=["执行追踪"])
+def list_case_runs(
+    case_id: str,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+) -> List[RunTraceOut]:
+    """列出某决策事项下的历史执行与工具调用轨迹。"""
+    case = require_case_access(db, case_id, principal)
+    runs = db.scalars(
+        select(Run).where(Run.case_id == case.id).order_by(Run.created_at.desc()).limit(30)
+    ).all()
+    return [serialize_run_trace(db, r, principal_id=principal.id) for r in runs]
 
 
 @router.post(

@@ -164,15 +164,27 @@ export interface VisualEvidenceReadyEvent {
 
 export interface ClarificationRequiredEvent {
   type: 'clarification_required';
+  case_id?: string;
   question: string;
   fact_key: string;
+  label?: string;
   reason: string;
+  input_type?: 'text' | 'number' | 'date' | 'select' | 'boolean';
+  options?: string[];
+  unit?: string | null;
   timestamp: string;
 }
 
 export interface RunFinishedEvent {
   type: 'run_finished';
   run_id: string;
+  status?: 'completed' | 'incomplete' | 'cancelled' | 'failed';
+  stop_reason?: string;
+  incomplete_reason?: string | null;
+  steps_used?: number;
+  tool_calls_count?: number;
+  tokens_used?: number;
+  duration_ms?: number;
   summary: {
     claims_count: number;
     evidence_spans_count: number;

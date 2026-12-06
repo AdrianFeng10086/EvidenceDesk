@@ -179,6 +179,7 @@ def retrieve_for_chat(
     principal: Principal,
     query: str,
     top_k: int = 6,
+    record_run: bool = True,
 ) -> Dict[str, Any]:
     """在生成前执行 Case 级检索（含 CRAG 弱信号/无匹配纠错重试）。"""
     retrieval = retrieve_evidence(
@@ -187,7 +188,7 @@ def retrieve_for_chat(
         principal=principal,
         query=query,
         top_k=top_k,
-        record_run=True,
+        record_run=record_run,
     )
 
     # CRAG 纠错：若初次检索无匹配或信号较弱，尝试精简口语词后二次检索并合并

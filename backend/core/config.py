@@ -103,6 +103,12 @@ class Settings:
     retrieval_min_vector_similarity: float
     retrieval_max_candidates: int
 
+    # 工具工作流执行限制（Day 9）
+    agent_max_steps: int
+    agent_max_tool_calls: int
+    agent_timeout_seconds: float
+    agent_max_tokens_per_run: int
+
     @property
     def max_upload_size_bytes(self) -> int:
         return self.max_upload_size_mb * 1024 * 1024
@@ -173,6 +179,10 @@ def get_settings() -> Settings:
             "RETRIEVAL_MIN_VECTOR_SIMILARITY", 0.25
         ),
         retrieval_max_candidates=_env_int("RETRIEVAL_MAX_CANDIDATES", 5000),
+        agent_max_steps=_env_int("AGENT_MAX_STEPS", 6),
+        agent_max_tool_calls=_env_int("AGENT_MAX_TOOL_CALLS", 8),
+        agent_timeout_seconds=_env_float("AGENT_TIMEOUT_SECONDS", 90.0),
+        agent_max_tokens_per_run=_env_int("AGENT_MAX_TOKENS_PER_RUN", 16000),
     )
 
 

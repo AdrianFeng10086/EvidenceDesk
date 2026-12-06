@@ -8,6 +8,7 @@ import {
   ClipboardCheck,
   Clock,
   Crosshair,
+  Download,
   FolderOpen,
   HelpCircle,
   Loader2,
@@ -299,6 +300,49 @@ export function ChecklistPanel({
     if (input) locate(input);
   };
 
+  /** 用户显式点击触发导出（非模型工具控制），仅导出当前已授权事项的核查快照 */
+  const handleExportMarkdown = () => {
+    if (!caseDetail || !state) return;
+    const lines: string[] = [
+      `# 核查记录：${caseDetail.title}`,
+      '',
+      `- 事项 ID：\`${caseDetail.id}\``,
+      `- 范围快照指纹：\`${state.scope_hash}\``,
+      '',
+      '## 固定引用范围',
+      ...(caseDetail.scope_items.length > 0
+        ? caseDetail.scope_items.map(
+            (it) =>
+              `- ${it.workspace_name ?? it.workspace_id} / ${it.document_name ?? it.file_name} (v${it.file_version ?? 1})`
+          )
+        : ['- （空）']),
+      '',
+      '## 用户事实',
+      ...(state.facts.length > 0
+        ? state.facts.map(
+            (f) => `- ${f.label || f.key}：${f.value}${f.unit ?? ''}（来源：${f.source}）`
+          )
+        : ['- （暂无）']),
+      '',
+      '## 条件核对清单',
+      ...(state.check_items.length > 0
+        ? state.check_items.map(
+            (it, idx) =>
+              `${idx + 1}. [${it.stale ? '已过期' : it.status}] ${it.requirement}${
+                it.premise ? `（前提：${it.premise}）` : ''
+              }\n   - 核对说明：${it.evaluation_reason ?? ''}`
+          )
+        : ['- （暂无）']),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `evidence-desk-${caseDetail.id}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   if (!caseId) {
     return (
       <div className="flex flex-1 flex-col items-center justify-center px-6 py-12 text-center">
@@ -369,6 +413,17 @@ export function ChecklistPanel({
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
+              {caseDetail && state && (
+                <button
+                  type="button"
+                  onClick={handleExportMarkdown}
+                  className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-700 hover:border-sky-300 hover:text-sky-700"
+                  title="由用户直接点击触发导出当前事项核查记录"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  导出核查记录
+                </button>
+              )}
               {caseDetail && (
                 <button
                   type="button"

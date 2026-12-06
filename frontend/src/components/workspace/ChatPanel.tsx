@@ -39,6 +39,12 @@ import { AnswerWithEvidenceCard } from './AnswerWithEvidenceCard';
 import { CaseScopeModal } from './CaseScopeModal';
 import { ChecklistPanel } from './ChecklistPanel';
 import { EvidenceCard, RetrieveEvidenceCard } from './EvidenceCard';
+import {
+  CompareRequirementsCard,
+  ReadSpanCard,
+  RequestFactCard,
+  UpdateChecklistCard,
+} from './WorkflowToolCards';
 
 interface ChatPanelProps {
   workspaceId: string;
@@ -108,6 +114,10 @@ export function ChatPanel({ workspaceId }: ChatPanelProps) {
     <AssistantRuntimeProvider runtime={runtime}>
       <RetrieveEvidenceCard />
       <EvidenceCard />
+      <ReadSpanCard />
+      <CompareRequirementsCard />
+      <RequestFactCard />
+      <UpdateChecklistCard />
       <AnswerWithEvidenceCard />
 
       <div className="flex h-full min-h-0 flex-col">

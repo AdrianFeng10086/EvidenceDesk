@@ -10,7 +10,7 @@ import type {
   StreamEvent,
 } from './types/stream-events';
 
-export type EvidenceToolArgs = { query: string; case_id?: string; workspace_id?: string };
+export type EvidenceToolArgs = { query: string; case_id?: string; workspace_id?: string; top_k?: number };
 export type EvidenceToolResult = {
   is_sample: boolean;
   case_id?: string | null;
@@ -20,10 +20,21 @@ export type EvidenceToolResult = {
   evidence_spans: EvidenceSpanSample[];
   page_anchors?: PageAnchor[];
   claim_text?: string;
+  blocked?: boolean;
+  error_code?: string;
+  message?: string;
 };
 
 export type AnswerWithEvidenceToolArgs = { query: string; case_id?: string };
 export type AnswerWithEvidenceToolResult = AnswerWithEvidenceResult;
+
+interface TrackedToolCall {
+  toolCallId: string;
+  toolName: string;
+  args: Record<string, unknown>;
+  result?: unknown;
+  finished: boolean;
+}
 
 function extractText(message: ThreadMessage): string {
   return message.content
@@ -59,7 +70,8 @@ function upsertClaim(claims: ClaimReady[], next: ClaimReady): ClaimReady[] {
 
 /**
  * 将 FastAPI 的 SSE 事件流转换为 assistant-ui 的 ChatModelAdapter。
- * Day 6：先接收 retrieve_evidence 工具结果，再接收 answer_with_evidence 逐条待核验/已核验结论。
+ * Day 9：支持多步工具调用链按真实执行顺序呈现（retrieve_evidence / search_evidence /
+ * read_span / compare_requirements / update_checklist / request_fact / answer_with_evidence）。
  */
 export function createEvidenceDeskAdapter(
   workspaceId: string,
@@ -73,48 +85,51 @@ export function createEvidenceDeskAdapter(
       }));
 
       let text = '';
-      let retrievalToolName: 'retrieve_evidence' | 'search_evidence' = 'retrieve_evidence';
-      let retrievalArgs: EvidenceToolArgs | null = null;
-      let retrievalResult: EvidenceToolResult | null = null;
-
-      let answerArgs: AnswerWithEvidenceToolArgs | null = null;
-      let answerResult: AnswerWithEvidenceToolResult | null = null;
+      let toolSeq = 0;
+      const toolCalls: TrackedToolCall[] = [];
+      let latestRetrievalSpans: EvidenceSpanSample[] = [];
       let pendingClaims: ClaimReady[] = [];
+
+      function findLatestOpenTool(toolName: string): TrackedToolCall | undefined {
+        for (let i = toolCalls.length - 1; i >= 0; i -= 1) {
+          if (toolCalls[i].toolName === toolName && !toolCalls[i].finished) {
+            return toolCalls[i];
+          }
+        }
+        for (let i = toolCalls.length - 1; i >= 0; i -= 1) {
+          if (toolCalls[i].toolName === toolName) {
+            return toolCalls[i];
+          }
+        }
+        return undefined;
+      }
 
       function buildResult(): ChatModelRunResult {
         const content: ChatModelRunResult['content'] = [];
         if (text) {
           content.push({ type: 'text', text });
         }
-        if (retrievalArgs) {
+        for (const call of toolCalls) {
+          let effectiveResult = call.result;
+          if (
+            call.toolName === 'answer_with_evidence' &&
+            effectiveResult === undefined &&
+            pendingClaims.length > 0
+          ) {
+            effectiveResult = {
+              claims: pendingClaims,
+              evidence_spans: latestRetrievalSpans,
+              has_insufficient_evidence: false,
+              is_sample: false,
+            } satisfies AnswerWithEvidenceToolResult;
+          }
           content.push({
             type: 'tool-call',
-            toolCallId: 'evidence-retrieve',
-            toolName: retrievalToolName,
-            args: retrievalArgs,
-            argsText: JSON.stringify(retrievalArgs),
-            result: retrievalResult ?? undefined,
-          });
-        }
-        if (answerArgs) {
-          const effectiveAnswerResult: AnswerWithEvidenceToolResult | undefined =
-            answerResult ??
-            (pendingClaims.length > 0
-              ? {
-                  claims: pendingClaims,
-                  evidence_spans: retrievalResult?.evidence_spans ?? [],
-                  has_insufficient_evidence: false,
-                  is_sample: false,
-                }
-              : undefined);
-
-          content.push({
-            type: 'tool-call',
-            toolCallId: 'answer-with-evidence',
-            toolName: 'answer_with_evidence',
-            args: answerArgs,
-            argsText: JSON.stringify(answerArgs),
-            result: effectiveAnswerResult,
+            toolCallId: call.toolCallId,
+            toolName: call.toolName,
+            args: call.args as never,
+            argsText: JSON.stringify(call.args),
+            result: effectiveResult,
           });
         }
         if (content.length === 0) {
@@ -150,59 +165,84 @@ export function createEvidenceDeskAdapter(
               text += event.delta;
               yield buildResult();
               break;
-            case 'tool_started':
+            case 'tool_started': {
+              toolSeq += 1;
+              toolCalls.push({
+                toolCallId: `${event.tool_name}-${toolSeq}`,
+                toolName: event.tool_name,
+                args: (event.arguments ?? {}) as Record<string, unknown>,
+                finished: false,
+              });
+              yield buildResult();
+              break;
+            }
+            case 'tool_finished': {
+              const target = findLatestOpenTool(event.tool_name);
               if (
                 event.tool_name === 'retrieve_evidence' ||
                 event.tool_name === 'search_evidence'
               ) {
-                retrievalToolName = event.tool_name;
-                retrievalArgs = event.arguments as EvidenceToolArgs;
-                yield buildResult();
-              } else if (event.tool_name === 'answer_with_evidence') {
-                answerArgs = event.arguments as AnswerWithEvidenceToolArgs;
-                yield buildResult();
-              }
-              break;
-            case 'tool_finished':
-              if (
-                event.tool_name === 'retrieve_evidence' ||
-                event.tool_name === 'search_evidence'
-              ) {
-                const result = event.result as SearchEvidenceResult;
-                retrievalResult = {
-                  is_sample: result.is_sample,
-                  case_id: result.case_id,
-                  status: result.status,
-                  empty_reason: result.empty_reason,
-                  note: result.note,
-                  evidence_spans: result.evidence_spans ?? [],
-                  page_anchors: result.page_anchors ?? [],
+                const raw = event.result as SearchEvidenceResult & {
+                  blocked?: boolean;
+                  error_code?: string;
+                  message?: string;
                 };
-                yield buildResult();
-              } else if (event.tool_name === 'answer_with_evidence') {
-                const result = event.result as AnswerWithEvidenceResult;
-                answerResult = {
-                  run_id: result.run_id,
-                  claims: result.claims ?? [],
-                  evidence_spans: result.evidence_spans ?? [],
-                  has_insufficient_evidence: Boolean(result.has_insufficient_evidence),
-                  insufficient_reason: result.insufficient_reason,
-                  summary: result.summary,
-                  is_sample: Boolean(result.is_sample),
+                const mapped: EvidenceToolResult = {
+                  is_sample: Boolean(raw.is_sample),
+                  case_id: raw.case_id,
+                  status: raw.status,
+                  empty_reason: raw.empty_reason,
+                  note: raw.blocked ? raw.message : raw.note,
+                  evidence_spans: raw.evidence_spans ?? [],
+                  page_anchors: raw.page_anchors ?? [],
+                  blocked: raw.blocked,
+                  error_code: raw.error_code,
+                  message: raw.message,
                 };
-                pendingClaims = answerResult.claims;
-                yield buildResult();
+                if (mapped.evidence_spans.length > 0) {
+                  latestRetrievalSpans = mapped.evidence_spans;
+                }
+                if (target) {
+                  target.result = mapped;
+                  target.finished = true;
+                }
+              } else if (event.tool_name === 'answer_with_evidence') {
+                const raw = event.result as AnswerWithEvidenceResult;
+                const mapped: AnswerWithEvidenceToolResult = {
+                  run_id: raw.run_id,
+                  claims: raw.claims ?? [],
+                  evidence_spans: raw.evidence_spans ?? [],
+                  has_insufficient_evidence: Boolean(raw.has_insufficient_evidence),
+                  insufficient_reason: raw.insufficient_reason,
+                  summary: raw.summary,
+                  is_sample: Boolean(raw.is_sample),
+                };
+                pendingClaims = mapped.claims;
+                if (target) {
+                  target.result = mapped;
+                  target.finished = true;
+                }
+              } else if (target) {
+                target.result = event.result;
+                target.finished = true;
               }
+              yield buildResult();
               break;
-            case 'claim_ready':
+            }
+            case 'claim_ready': {
               pendingClaims = upsertClaim(pendingClaims, event.claim);
-              if (answerResult !== null) {
-                const currentAnswer: AnswerWithEvidenceToolResult = answerResult;
-                answerResult = {
-                  ...currentAnswer,
-                  claims: upsertClaim(currentAnswer.claims, event.claim),
+              const ansTarget = findLatestOpenTool('answer_with_evidence');
+              if (ansTarget && ansTarget.result) {
+                const current = ansTarget.result as AnswerWithEvidenceToolResult;
+                ansTarget.result = {
+                  ...current,
+                  claims: upsertClaim(current.claims, event.claim),
                 };
               }
+              yield buildResult();
+              break;
+            }
+            case 'clarification_required':
               yield buildResult();
               break;
             case 'run_finished':
