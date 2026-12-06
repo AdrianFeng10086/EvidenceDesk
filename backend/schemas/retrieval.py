@@ -15,6 +15,7 @@ class ScopeItemCreate(BaseModel):
 class CaseCreate(BaseModel):
     title: str = Field(..., min_length=1, max_length=200)
     description: Optional[str] = Field(None, max_length=2000)
+    template_key: Optional[str] = Field(None, max_length=64)
     primary_workspace_id: Optional[str] = Field(None, max_length=64)
     scope_items: List[ScopeItemCreate] = Field(default_factory=list)
 
@@ -22,6 +23,7 @@ class CaseCreate(BaseModel):
 class CaseUpdate(BaseModel):
     title: Optional[str] = Field(None, min_length=1, max_length=200)
     description: Optional[str] = Field(None, max_length=2000)
+    template_key: Optional[str] = Field(None, max_length=64)
 
 
 class RetrievalFiltersIn(BaseModel):
@@ -67,6 +69,7 @@ class CaseOut(BaseModel):
     owner_id: str
     title: str
     description: Optional[str] = None
+    template_key: Optional[str] = None
     primary_workspace_id: Optional[str] = None
     scope_item_count: int = 0
     scope_hash: Optional[str] = None

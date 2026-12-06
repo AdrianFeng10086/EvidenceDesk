@@ -109,6 +109,9 @@ export interface ClaimReady {
   human_override_reason?: string | null;
   human_override_by?: string | null;
   human_override_at?: string | null;
+  stale?: boolean;
+  stale_reason?: string | null;
+  stale_at?: string | null;
   source_count?: number;
   is_sample?: boolean;
 }

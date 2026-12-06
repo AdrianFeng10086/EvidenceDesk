@@ -1,6 +1,6 @@
 'use client';
 
-import { useMemo } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AssistantRuntimeProvider,
   ComposerPrimitive,
@@ -16,8 +16,10 @@ import {
 } from '@assistant-ui/react';
 import {
   AlertCircle,
+  ClipboardCheck,
   Loader2,
   MessagesSquare,
+  Plus,
   RefreshCw,
   Send,
   Sparkles,
@@ -25,9 +27,17 @@ import {
 } from 'lucide-react';
 
 import { MarkdownContent } from '@/components/markdown/MarkdownContent';
+import { listCases, listCaseTemplates } from '@/lib/api/checklist';
 import { createEvidenceDeskAdapter } from '@/lib/chat-adapter';
+import type {
+  CaseDetail,
+  CaseSummary,
+  CaseTemplate,
+} from '@/lib/types/checklist';
 import { cn } from '@/lib/utils';
 import { AnswerWithEvidenceCard } from './AnswerWithEvidenceCard';
+import { CaseScopeModal } from './CaseScopeModal';
+import { ChecklistPanel } from './ChecklistPanel';
 import { EvidenceCard, RetrieveEvidenceCard } from './EvidenceCard';
 
 interface ChatPanelProps {
@@ -49,20 +59,168 @@ const SUGGESTIONS = [
  * - 运行状态、停止生成、失败重试均由运行时状态驱动
  */
 export function ChatPanel({ workspaceId }: ChatPanelProps) {
-  // 适配器随 workspaceId 变化，保持引用稳定以免重建运行时
+  const [activeTab, setActiveTab] = useState<'chat' | 'checklist'>('chat');
+  const [cases, setCases] = useState<CaseSummary[]>([]);
+  const [templates, setTemplates] = useState<CaseTemplate[]>([]);
+  const [templateFilter, setTemplateFilter] = useState('');
+  const [activeCaseId, setActiveCaseId] = useState<string | null>(null);
+
+  const [modalMode, setModalMode] = useState<'create' | 'edit-scope' | null>(null);
+  const [editingCase, setEditingCase] = useState<CaseDetail | null>(null);
+  const [checklistRefreshTick, setChecklistRefreshTick] = useState(0);
+
+  const refreshCases = useCallback(async () => {
+    try {
+      const [caseList, tplList] = await Promise.all([
+        listCases({
+          template_key: templateFilter || undefined,
+        }),
+        listCaseTemplates(),
+      ]);
+      setCases(caseList);
+      setTemplates(tplList);
+      setActiveCaseId((prev) => {
+        if (prev && caseList.some((c) => c.id === prev)) return prev;
+        return caseList[0]?.id ?? null;
+      });
+    } catch {
+      // 后端未就绪时保持默认空间对话可用
+    }
+  }, [templateFilter]);
+
+  useEffect(() => {
+    void refreshCases();
+  }, [refreshCases, workspaceId]);
+
   const adapter = useMemo(
-    () => createEvidenceDeskAdapter(workspaceId),
-    [workspaceId]
+    () => createEvidenceDeskAdapter(workspaceId, activeCaseId ?? undefined),
+    [workspaceId, activeCaseId]
   );
   const runtime = useLocalRuntime(adapter);
 
+  const handleSavedCase = (saved: CaseDetail) => {
+    setActiveCaseId(saved.id);
+    setChecklistRefreshTick((v) => v + 1);
+    void refreshCases();
+  };
+
   return (
     <AssistantRuntimeProvider runtime={runtime}>
-      {/* 注册 retrieve_evidence / search_evidence 与 answer_with_evidence 自定义 Tool UI */}
       <RetrieveEvidenceCard />
       <EvidenceCard />
       <AnswerWithEvidenceCard />
-      <ThreadView workspaceId={workspaceId} />
+
+      <div className="flex h-full min-h-0 flex-col">
+        {/* 顶部栏：工作台标题 + 事项选择/模板过滤/新建事项 + 对话/核对标签切换 */}
+        <header className="flex flex-shrink-0 flex-col gap-2.5 border-b border-slate-200 bg-white px-4 py-3 sm:px-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h1 className="text-base font-medium text-slate-900">有据工作台</h1>
+              <p className="text-xs text-slate-500">
+                问题—结论—证据—条件核查—人工确认
+              </p>
+            </div>
+
+            <div className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setActiveTab('chat')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors',
+                  activeTab === 'chat'
+                    ? 'bg-white text-sky-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                )}
+              >
+                <MessagesSquare className="h-3.5 w-3.5" />
+                对话问答
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab('checklist')}
+                className={cn(
+                  'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 font-medium transition-colors',
+                  activeTab === 'checklist'
+                    ? 'bg-white text-sky-700 shadow-sm'
+                    : 'text-slate-600 hover:text-slate-900'
+                )}
+              >
+                <ClipboardCheck className="h-3.5 w-3.5" />
+                条件核对与事实
+              </button>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-slate-500">决策事项：</span>
+            <select
+              aria-label="选择决策事项"
+              value={activeCaseId ?? ''}
+              onChange={(e) => setActiveCaseId(e.target.value || null)}
+              className="max-w-[240px] rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-800 focus:border-sky-400 focus:outline-none"
+            >
+              <option value="">默认空间范围（{workspaceId}）</option>
+              {cases.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.title}（{c.scope_item_count} 份）
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="按模板过滤事项"
+              value={templateFilter}
+              onChange={(e) => setTemplateFilter(e.target.value)}
+              className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs text-slate-600 focus:border-sky-400 focus:outline-none"
+            >
+              <option value="">全部领域模板</option>
+              {templates.map((tpl) => (
+                <option key={tpl.key} value={tpl.key}>
+                  {tpl.name}
+                </option>
+              ))}
+            </select>
+
+            <button
+              type="button"
+              onClick={() => {
+                setEditingCase(null);
+                setModalMode('create');
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-medium text-sky-700 hover:bg-sky-100"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              新建事项
+            </button>
+          </div>
+        </header>
+
+        {activeTab === 'chat' ? (
+          <ThreadView workspaceId={workspaceId} />
+        ) : (
+          <ChecklistPanel
+            caseId={activeCaseId}
+            refreshTrigger={checklistRefreshTick}
+            onCreateCase={() => {
+              setEditingCase(null);
+              setModalMode('create');
+            }}
+            onEditScope={(detail) => {
+              setEditingCase(detail);
+              setModalMode('edit-scope');
+            }}
+          />
+        )}
+      </div>
+
+      <CaseScopeModal
+        open={modalMode !== null}
+        mode={modalMode ?? 'create'}
+        currentWorkspaceId={workspaceId}
+        editingCase={editingCase}
+        onClose={() => setModalMode(null)}
+        onSaved={handleSavedCase}
+      />
     </AssistantRuntimeProvider>
   );
 }
@@ -80,17 +238,12 @@ function ThreadView({ workspaceId }: ChatPanelProps) {
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-col">
-      {/* Header */}
-      <header className="flex flex-shrink-0 items-center justify-between gap-4 border-b border-slate-200 bg-white px-4 py-4 sm:px-6">
-        <div>
-          <h1 className="text-lg font-medium text-slate-900">有据工作台</h1>
-          <p className="mt-1 text-sm text-slate-500">
-            提出问题，获取有据可查的结论
-          </p>
+    <div className="flex min-h-0 flex-1 flex-col">
+      {isRunning && (
+        <div className="flex justify-end border-b border-slate-100 bg-slate-50/60 px-4 py-1.5 sm:px-6">
+          <RunStatus isRunning={isRunning} />
         </div>
-        <RunStatus isRunning={isRunning} />
-      </header>
+      )}
 
       {isEmpty ? (
         <EmptyState workspaceId={workspaceId} onPick={handleSuggestion} />

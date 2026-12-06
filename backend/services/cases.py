@@ -11,6 +11,8 @@ from sqlalchemy.orm import Session
 
 from db.models import (
     Case,
+    CheckItem,
+    Claim,
     Document,
     DocumentVersion,
     RetrievalScopeItem,
@@ -167,23 +169,54 @@ def build_scope_snapshot(
 
 
 def refresh_stale_runs(db: Session, case_id: str) -> int:
-    """Case 范围变化后，把基于旧范围的 Run 标记为过期。"""
+    """Case 范围变化后，把基于旧范围的 Run、Claim 和 CheckItem 统一标记为过期，必须重新执行。"""
     entries = load_scope_entries(db, case_id)
     new_hash = compute_scope_hash(entries)
     runs = db.scalars(
         select(Run).where(
             Run.case_id == case_id,
-            Run.status != "stale",
             or_(Run.scope_hash.is_(None), Run.scope_hash != new_hash),
         )
     ).all()
     changed = 0
     now = utcnow()
+    stale_run_ids: List[str] = []
     for run in runs:
-        run.status = "stale"
-        run.stale_reason = "scope_changed"
-        run.stale_at = now
-        changed += 1
+        stale_run_ids.append(run.id)
+        if run.status != "stale":
+            run.status = "stale"
+            run.stale_reason = "scope_changed"
+            run.stale_at = now
+            changed += 1
+
+    if stale_run_ids:
+        claims = db.scalars(
+            select(Claim).where(
+                Claim.run_id.in_(stale_run_ids),
+                Claim.stale.is_(False),
+            )
+        ).all()
+        for claim in claims:
+            claim.stale = True
+            claim.stale_reason = "scope_changed"
+            claim.stale_at = now
+
+    check_items = db.scalars(
+        select(CheckItem).where(
+            CheckItem.case_id == case_id,
+            CheckItem.stale.is_(False),
+            or_(CheckItem.scope_hash.is_(None), CheckItem.scope_hash != new_hash),
+        )
+    ).all()
+    for item in check_items:
+        item.stale = True
+        item.stale_reason = "scope_changed"
+        item.stale_at = now
+        item.human_confirmed = None
+        item.confirmation_note = None
+        item.confirmed_by = None
+        item.confirmed_at = None
+
     return changed
 
 
@@ -228,6 +261,7 @@ def case_out(db: Session, case: Case, entries: Optional[Sequence[ScopeEntry]] = 
         owner_id=case.owner_id,
         title=case.title,
         description=case.description,
+        template_key=case.template_key,
         primary_workspace_id=case.primary_workspace_id,
         scope_item_count=len(entries),
         scope_hash=compute_scope_hash(entries),

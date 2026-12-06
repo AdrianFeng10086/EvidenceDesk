@@ -177,5 +177,8 @@ class VerifiedClaimOut(BaseModel):
     human_override_reason: Optional[str] = None
     human_override_by: Optional[str] = None
     human_override_at: Optional[str] = None
+    stale: bool = False
+    stale_reason: Optional[str] = None
+    stale_at: Optional[str] = None
     source_count: int = 0
     is_sample: bool = False

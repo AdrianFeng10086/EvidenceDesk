@@ -60,14 +60,32 @@ router = APIRouter()
 
 @router.get("/cases", response_model=List[CaseOut], tags=["事项"])
 def list_cases(
+    template_key: Optional[str] = Query(None, description="按案例领域模板过滤"),
+    workspace_id: Optional[str] = Query(None, description="按主资料空间或范围关联空间过滤"),
     db: Session = Depends(get_db),
     principal: Principal = Depends(get_principal),
 ) -> List[CaseOut]:
-    cases = db.scalars(
-        select(Case)
-        .where(Case.owner_id == principal.id)
-        .order_by(Case.updated_at.desc())
-    ).all()
+    stmt = select(Case).where(Case.owner_id == principal.id)
+    if template_key:
+        stmt = stmt.where(Case.template_key == template_key)
+    cases = db.scalars(stmt.order_by(Case.updated_at.desc())).all()
+    if workspace_id:
+        filtered: List[Case] = []
+        for c in cases:
+            if c.primary_workspace_id == workspace_id:
+                filtered.append(c)
+                continue
+            has_ws = db.scalars(
+                select(RetrievalScopeItem.id)
+                .where(
+                    RetrievalScopeItem.case_id == c.id,
+                    RetrievalScopeItem.workspace_id == workspace_id,
+                )
+                .limit(1)
+            ).first()
+            if has_ws is not None:
+                filtered.append(c)
+        cases = filtered
     return [case_out(db, case) for case in cases]
 
 
@@ -97,6 +115,7 @@ def create_case(
         owner_id=principal.id,
         title=payload.title.strip(),
         description=(payload.description or "").strip() or None,
+        template_key=(payload.template_key or "").strip() or None,
         primary_workspace_id=payload.primary_workspace_id,
     )
     db.add(case)
@@ -140,6 +159,8 @@ def update_case(
         case.title = payload.title.strip()
     if payload.description is not None:
         case.description = payload.description.strip() or None
+    if payload.template_key is not None:
+        case.template_key = payload.template_key.strip() or None
     case.updated_at = utcnow()
     db.commit()
     db.refresh(case)
@@ -262,6 +283,51 @@ def remove_case_scope_item(
     case.updated_at = utcnow()
     refresh_stale_runs(db, case.id)
     db.commit()
+    return case_detail_out(db, case, principal_id=principal.id).model_dump()
+
+
+@router.put("/cases/{case_id}/scope", tags=["事项"])
+def replace_case_scope(
+    case_id: str,
+    payload: List[ScopeItemCreate],
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(get_principal),
+) -> Dict[str, Any]:
+    """整体替换 Case 的固定检索范围（跨空间引用严格校验同一所有者），变更后旧 Claim 与 CheckItem 标记过期。"""
+    case = require_case_access(db, case_id, principal)
+    validated_versions = []
+    seen: set[str] = set()
+    for item in payload:
+        version, _doc, _ws = require_scope_version_access(
+            db, item.workspace_id, item.document_version_id, principal
+        )
+        if version.id not in seen:
+            seen.add(version.id)
+            validated_versions.append(version)
+
+    existing = db.scalars(
+        select(RetrievalScopeItem).where(RetrievalScopeItem.case_id == case.id)
+    ).all()
+    old_set = {(it.workspace_id, it.document_version_id) for it in existing}
+    new_set = {(v.workspace_id, v.id) for v in validated_versions}
+
+    if old_set != new_set:
+        for it in existing:
+            db.delete(it)
+        db.flush()
+        for v in validated_versions:
+            db.add(
+                RetrievalScopeItem(
+                    case_id=case.id,
+                    workspace_id=v.workspace_id,
+                    document_version_id=v.id,
+                )
+            )
+        db.flush()
+        case.updated_at = utcnow()
+        refresh_stale_runs(db, case.id)
+        db.commit()
+
     return case_detail_out(db, case, principal_id=principal.id).model_dump()
 
 

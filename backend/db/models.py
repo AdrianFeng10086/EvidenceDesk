@@ -268,6 +268,11 @@ class Case(Base):
     owner_id: Mapped[str] = mapped_column(String(128), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(200), nullable=False)
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    # 领域模板键（如 project_application / expense_reimbursement / warranty_service / general），
+    # 仅作案例模板与过滤条件，底层统一使用同一 Fact / CheckItem 模型
+    template_key: Mapped[Optional[str]] = mapped_column(
+        String(64), nullable=True, index=True
+    )
     primary_workspace_id: Mapped[Optional[str]] = mapped_column(
         String(64),
         ForeignKey("workspaces.id", ondelete="SET NULL"),
@@ -334,8 +339,11 @@ class Fact(Base):
         String(64), ForeignKey("cases.id", ondelete="CASCADE"), nullable=False, index=True
     )
     key: Mapped[str] = mapped_column(String(120), nullable=False)
+    label: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
     value: Mapped[str] = mapped_column(Text, nullable=False)
+    unit: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
     source: Mapped[str] = mapped_column(String(32), default="user_input", nullable=False)
+    evidence_span_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     confirmed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
@@ -359,10 +367,24 @@ class CheckItem(Base):
     )
     requirement: Mapped[str] = mapped_column(Text, nullable=False)
     premise: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-    status: Mapped[str] = mapped_column(String(32), default="pending", nullable=False)
+    status: Mapped[str] = mapped_column(String(32), default="insufficient_info", nullable=False)
     required_facts: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
     evidence_span_ids: Mapped[list] = mapped_column(JSON, default=list, nullable=False)
+    # Day 8: 规则比较规格、核对时实际使用的事实快照、评估模式（programmatic / ambiguous_human）、过期状态与人工确认审计
+    rule_spec: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    used_facts: Mapped[dict] = mapped_column(JSON, default=dict, nullable=False)
+    evaluation_mode: Mapped[str] = mapped_column(
+        String(24), default="programmatic", nullable=False
+    )
+    evaluation_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    scope_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    stale: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    stale_reason: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    stale_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     human_confirmed: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    confirmation_note: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    confirmed_by: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    confirmed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(
         DateTime, default=utcnow, onupdate=utcnow, nullable=False
@@ -441,6 +463,9 @@ class Claim(Base):
     human_override_at: Mapped[Optional[datetime]] = mapped_column(
         DateTime, nullable=True
     )
+    stale: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    stale_reason: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
+    stale_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, nullable=False)
 
     run: Mapped["Run"] = relationship(back_populates="claims")

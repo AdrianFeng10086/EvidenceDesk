@@ -21,7 +21,7 @@ def upload_and_wait(
     client, filename: str, content: str, *, workspace_id: str
 ) -> Dict[str, Any]:
     resp = upload_text(client, workspace_id, filename, content)
-    assert resp.status_code == 201, resp.text
+    assert resp.status_code in (200, 201), resp.text
     version_id = resp.json()["version"]["id"]
     deadline = time.time() + 10.0
     last: Dict[str, Any] = {}

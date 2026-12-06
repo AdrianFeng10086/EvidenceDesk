@@ -141,11 +141,12 @@ async def root():
     }
 
 
-from api.routes import cases, chat, claims, documents, workspaces  # noqa: E402
+from api.routes import cases, chat, checklist, claims, documents, workspaces  # noqa: E402
 
 app.include_router(workspaces.router, prefix="/api", tags=["资料空间"])
 app.include_router(documents.router, prefix="/api", tags=["文档"])
 app.include_router(cases.router, prefix="/api", tags=["事项与检索"])
+app.include_router(checklist.router, prefix="/api", tags=["条件核对与事实"])
 app.include_router(claims.router, prefix="/api", tags=["引用校验"])
 app.include_router(chat.router, prefix="/api/chat", tags=["对话"])
 

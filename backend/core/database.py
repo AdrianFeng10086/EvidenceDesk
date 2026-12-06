@@ -83,6 +83,30 @@ def _migrate_schema() -> None:
             ("human_override_reason", "TEXT"),
             ("human_override_by", "VARCHAR(128)"),
             ("human_override_at", "DATETIME"),
+            ("stale", "BOOLEAN DEFAULT 0"),
+            ("stale_reason", "VARCHAR(120)"),
+            ("stale_at", "DATETIME"),
+        ),
+        "cases": (
+            ("template_key", "VARCHAR(64)"),
+        ),
+        "facts": (
+            ("label", "VARCHAR(120)"),
+            ("unit", "VARCHAR(32)"),
+            ("evidence_span_id", "VARCHAR(64)"),
+        ),
+        "check_items": (
+            ("rule_spec", "JSON DEFAULT '{}'"),
+            ("used_facts", "JSON DEFAULT '{}'"),
+            ("evaluation_mode", "VARCHAR(24) DEFAULT 'programmatic'"),
+            ("evaluation_reason", "TEXT"),
+            ("scope_hash", "VARCHAR(64)"),
+            ("stale", "BOOLEAN DEFAULT 0"),
+            ("stale_reason", "VARCHAR(120)"),
+            ("stale_at", "DATETIME"),
+            ("confirmation_note", "TEXT"),
+            ("confirmed_by", "VARCHAR(128)"),
+            ("confirmed_at", "DATETIME"),
         ),
     }
     with engine.begin() as connection:

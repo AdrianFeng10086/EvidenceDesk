@@ -281,6 +281,12 @@ export const AnswerWithEvidenceCard = makeAssistantToolUI<
                             人工已修正
                           </span>
                         )}
+                        {claim.stale && (
+                          <span className="inline-flex items-center gap-1 rounded-full border border-amber-300 bg-amber-100 px-2 py-0.5 text-[10px] font-medium text-amber-900">
+                            <Clock className="h-3 w-3" />
+                            已过期（范围或事实已变更）
+                          </span>
+                        )}
                         {claim.confidence && (
                           <span className="rounded-full border border-slate-200 bg-slate-50 px-2 py-0.5 text-[10px] text-slate-600">
                             限定：{claim.confidence}

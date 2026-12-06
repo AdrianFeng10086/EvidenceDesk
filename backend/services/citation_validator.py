@@ -446,6 +446,11 @@ def serialize_claim(claim: Claim) -> VerifiedClaimOut:
             if claim.human_override_at
             else None
         ),
+        stale=bool(claim.stale),
+        stale_reason=claim.stale_reason,
+        stale_at=(
+            claim.stale_at.isoformat() + "Z" if claim.stale_at else None
+        ),
         source_count=len(claim.evidence_span_ids or []),
         is_sample=False,
     )
